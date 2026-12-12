@@ -1,25 +1,81 @@
-#include "NetConnection.h"
+#pragma once
 
-bool UNetConnection::ClientHasInitializedLevelFor(const AActor* TestActor) const
+#include "Player.h"
+#include "Array.h"
+#include "Map.h"
+#include "WeakObjectPtrTemplates.h"
+#include "ActorChannel.h"
+#include <memcury.h>
+
+class UNetConnection : public UPlayer
 {
-	static auto ClientHasInitializedLevelForAddr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B 5A 20 48 8B F1 4C 8B C3", false).Get(); // 2.4.2
-
-	if (!ClientHasInitializedLevelForAddr)
+public:
+	AActor*& GetOwningActor()
 	{
-		ClientHasInitializedLevelForAddr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B 5A 20 48 8B F1 4C 8B C3 48 8D", false).Get(); // 1.8
-	
-		if (!ClientHasInitializedLevelForAddr)
-		{
-			ClientHasInitializedLevelForAddr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F9 48 85 D2 74 35 48").Get(); // 1.7.2
-		}
+		static auto OwningActorOffset = GetOffset("OwningActor");
+		return Get<AActor*>(OwningActorOffset);
 	}
-	
-	if (!ClientHasInitializedLevelForAddr)
-		return true;
 
-	static bool (*ClientHasInitializedLevelForOriginal)(const UNetConnection * Connection, const AActor * TestActor)
-		= decltype(ClientHasInitializedLevelForOriginal)(ClientHasInitializedLevelForAddr);
-	// ^ This is virtual but it doesn't really matter
+	FName& GetClientWorldPackageName() const
+	{
+		static auto ClientWorldPackageNameOffset = Offsets::ClientWorldPackageName;
+		return *(FName*)(__int64(this) + ClientWorldPackageNameOffset);
+	}
 
-	return ClientHasInitializedLevelForOriginal(this, TestActor);
-}
+	AActor*& GetViewTarget()
+	{
+		static auto ViewTargetOffset = GetOffset("ViewTarget");
+		return Get<AActor*>(ViewTargetOffset);
+	}
+
+	int32 IsNetReady(bool Saturate)
+	{
+		static auto IsNetReadyOffset = 0x298; // 1.11
+		int32 (*IsNetReadyOriginal)(UNetConnection* Connection, bool Saturate) = decltype(IsNetReadyOriginal)(this->VFTable[IsNetReadyOffset / 8]);
+		return IsNetReadyOriginal(this, Saturate);
+	}
+
+	double& GetLastReceiveTime()
+	{
+		static auto LastReceiveTimeOffset = GetOffset("LastReceiveTime");
+		return Get<double>(LastReceiveTimeOffset);
+	}
+
+	/* TSet<FName>& GetClientVisibleLevelNames()
+	{
+		static auto ClientVisibleLevelNamesOffset = 0x336C8;
+		return *(TSet<FName>*)(__int64(this) + ClientVisibleLevelNamesOffset);
+	} */
+
+	class UNetDriver*& GetDriver()
+	{
+		static auto DriverOffset = GetOffset("Driver");
+		return Get<UNetDriver*>(DriverOffset);
+	}
+
+	int32& GetTickCount()
+	{
+		static auto TickCountOffset = GetOffset("LastReceiveTime") + 8 + 8 + 8 + 8 + 8 + 4;
+		return Get<int32>(TickCountOffset);
+	}
+
+	TMap<TWeakObjectPtr<AActor>, UActorChannel*>& GetActorChannels()
+	{
+		static auto ActorChannelsOffset = 0x33588;
+		return *(TMap<TWeakObjectPtr<AActor>, UActorChannel*>*)(__int64(this) + ActorChannelsOffset);
+	}
+
+	TArray<AActor*>& GetSentTemporaries()
+	{
+		static auto SentTemporariesOffset = GetOffset("SentTemporaries");
+		return Get<TArray<AActor*>>(SentTemporariesOffset);
+	}
+
+	UObject*& GetPackageMap()
+	{
+		static auto PackageMapOffset = GetOffset("PackageMap");
+		return Get<UObject*>(PackageMapOffset);
+	}
+
+	bool ClientHasInitializedLevelFor(const AActor* TestActor) const;
+};
