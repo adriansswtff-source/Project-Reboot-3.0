@@ -13,7 +13,7 @@
 //     wiec animacje chodzenia graja same (zalezne od predkosci pionka).
 //     Teleportowana jest tylko jagoda, ktora jest wciagana do pyska.
 //
-// NIEPRZETESTOWANE w grze. Miejsca do spawdzenia: SPRAWDZ.
+// NIEPRZETESTOWANE w grze. Miejsca do sprawdzenia: SPRAWDZ.
 
 #include "reboot.h"
 #include "Actor.h"
@@ -194,13 +194,13 @@ namespace KlomboAI
 		if (DamageShieldFirst)
 		{
 			float sh = P->GetShield();
-			float take = std::min(sh, remaining);
+			float take = (std::min)(sh, remaining);
 			if (take > 0.f) { P->SetShield(sh - take); remaining -= take; }
 		}
 		if (remaining > 0.f)
 		{
 			// zostawiamy minimum 1 HP: SetHealth(0) nie uruchamia normalnej smierci gracza
-			P->SetHealth(std::max(P->GetHealth() - remaining, 1.f));
+			P->SetHealth((std::max)(P->GetHealth() - remaining, 1.f));
 		}
 	}
 
@@ -399,7 +399,7 @@ namespace KlomboAI
 			if (!BerryStillThere(b.berry)) { b.berry = nullptr; StartWalk(b); break; }
 
 			b.timer += dt;
-			float t = std::min(b.timer / PullSec, 1.f);
+			float t = (std::min)(b.timer / PullSec, 1.f);
 
 			// punkt "pyska": przed Klombo i lekko w gore
 			FVector fwd = b.Pawn->GetActorForwardVector();
