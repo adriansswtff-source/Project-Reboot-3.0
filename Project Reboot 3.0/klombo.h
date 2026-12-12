@@ -37,6 +37,7 @@
 #include <cstring>
 #include <chrono>
 #include <algorithm>
+#include <fstream>
 
 namespace KlomboAI
 {
@@ -62,6 +63,7 @@ namespace KlomboAI
 	// animacja jedzenia: puste = sam szuka montage Klombo ze slowem eat/consume/feed.
 	// Jak wybierze zla, wpisz tu nazwe z logu "[Klombo] montage: ..."
 	inline std::string EatMontageName = "";
+	inline std::string FaceMontageName = ""; // mina, gdy zobaczy jagode
 	inline std::string SlamMontageName = ""; // to samo dla uderzenia o ziemie
 
 	// ruch calym cialem (przechyl), zeby cos bylo widac bez prawdziwej animacji.
@@ -283,5 +285,4 @@ namespace KlomboAI
 	}
 }
 
-#include "klombo2.h" // druga czesc (podzielone, bo caly plik ucinalo przy wgrywaniu)
-// KONIEC PLIKU klombo.h
+#include "klombo2.h" /
