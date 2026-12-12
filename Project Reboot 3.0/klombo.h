@@ -33,6 +33,7 @@
 #include <vector>
 #include <string>
 #include <cmath>
+#include <cstring>
 #include <chrono>
 #include <algorithm>
 
@@ -63,6 +64,9 @@ namespace KlomboAI
 	inline float AggroSec = 30.f;       // tyle goni bez trafienia, potem odpuszcza
 	inline float LoseRange = 10000.f;   // dalej niz to - odpuszcza
 	inline bool DamageShieldFirst = false; // true = najpierw tarcza, potem HP
+	inline float HitPauseSec = 1.5f;    // po ciosie stoi tyle sekund, potem goni dalej
+	inline float DiagIntervalSec = 5.f; // co ile sekund log diagnostyczny [Klombo]
+	inline float MoveFallbackSec = 4.f; // tyle bez ruchu -> przelacza na MoveToLocation
 
 	enum class State { Walk, Rest, Seek, Pull, Chew, Chase };
 
@@ -88,6 +92,17 @@ namespace KlomboAI
 		AFortPawn* target = nullptr;
 		float aggroTimer = 0.f;
 		float attackCd = 0.f;
+		float pauseTimer = 0.f;
+		float lastShield = -1.f;
+		bool damageSet = false;
+
+		// diagnostyka i awaryjny ruch
+		float diagTimer = 0.f;
+		float moveWanted = 0.f;
+		float moveAccum = 0.f;
+		bool wantedMove = false;
+		bool useMoveTo = false;
+		float moveToTimer = 0.f;
 	};
 
 	inline std::vector<Brain> Brains;
@@ -138,6 +153,49 @@ namespace KlomboAI
 		FRotator rot{};
 		rot.Yaw = std::atan2(Dir.Y, Dir.X) * 57.2957795f;
 		((AActor*)Controller)->ProcessEvent(Fn, &rot);
+	}
+
+	// Awaryjny ruch: AAIController::MoveToLocation w prostej linii (bez navmesha).
+	// Uzywany tylko, gdy AddMovementInput nie rusza pionka. Bufor z zapasem, zeby zly
+	// rozmiar parametrow nie zapisal poza pamiecia.
+	inline void MoveToPoint(AActor* Pawn, const FVector& Dest)
+	{
+		static auto Fn = FindObject<UFunction>(L"/Script/AIModule.AIController.MoveToLocation");
+		if (!Fn || !Pawn) return;
+		auto Controller = ((APawn*)Pawn)->GetController();
+		if (!Controller) return;
+
+		alignas(16) unsigned char Buf[256] = {};
+		size_t off = 0;
+		std::memcpy(Buf + off, &Dest, sizeof(FVector)); off += sizeof(FVector);
+		float Accept = 80.f;
+		std::memcpy(Buf + off, &Accept, sizeof(float)); off += sizeof(float);
+		Buf[off++] = 0; // bStopOnOverlap
+		Buf[off++] = 0; // bUsePathfinding (prosta linia)
+		Buf[off++] = 0; // bProjectDestinationToNavigation
+		Buf[off++] = 0; // bCanStrafe
+		off = (off + 7) & ~(size_t)7;
+		off += 8;       // FilterClass = null
+		Buf[off++] = 1; // bAllowPartialPath
+		((AActor*)Controller)->ProcessEvent(Fn, Buf);
+	}
+
+	// Ruch w kierunku: zwykle AddMovementInput, a gdy ten nie dziala - MoveToLocation
+	inline void MoveDir(Brain& b, const FVector& dir, float scale, float dt)
+	{
+		if (dir.X == 0 && dir.Y == 0) return;
+		b.wantedMove = true;
+
+		if (!b.useMoveTo) { AddMovementInput(b.Pawn, dir, scale); return; }
+
+		b.moveToTimer -= dt;
+		if (b.moveToTimer <= 0.f)
+		{
+			FVector pos = b.Pawn->GetActorLocation();
+			FVector dest((float)(pos.X + dir.X * 800.f), (float)(pos.Y + dir.Y * 800.f), (float)pos.Z);
+			MoveToPoint(b.Pawn, dest);
+			b.moveToTimer = 0.4f;
+		}
 	}
 
 	// Pionek przywolany komenda "summon" nie ma kontrolera AI, a bez niego ruch i animacje
@@ -280,14 +338,23 @@ namespace KlomboAI
 		if (!b.Pawn || b.Pawn->IsActorBeingDestroyed()) return;
 		EnsureController(b);
 
+		if (!b.damageSet) // Klombo musi dac sie ranic, zeby wykryc trafienie
+		{
+			b.damageSet = true;
+			bool was = b.Pawn->CanBeDamaged();
+			b.Pawn->SetCanBeDamaged(true);
+			LOG_INFO(LogDev, "[Klombo] CanBeDamaged bylo: {}", was);
+		}
+
 		FVector pos = b.Pawn->GetActorLocation();
 
 		// trafiony? (HP Klombo spadlo od ostatniego ticka) -> goni najblizszego gracza
 		{
 			float hp = ((AFortPawn*)b.Pawn)->GetHealth();
+			float sh = ((AFortPawn*)b.Pawn)->GetShield();
 			if (b.lastHealth < 0.f)
 				LOG_INFO(LogDev, "[Klombo] HP Klombo: {}", hp);
-			if (b.lastHealth >= 0.f && hp < b.lastHealth - 0.01f && hp > 0.f)
+			if ((b.lastHealth >= 0.f && hp < b.lastHealth - 0.01f && hp > 0.f) || (b.lastShield >= 0.f && sh < b.lastShield - 0.01f))
 			{
 				auto T = NearestPlayer(Players, pos, LoseRange);
 				if (T)
@@ -296,11 +363,13 @@ namespace KlomboAI
 					b.berry = nullptr;
 					b.aggroTimer = 0.f;
 					b.attackCd = 0.f;
+					b.pauseTimer = 0.f;
 					SetState(b, State::Chase);
 					LOG_INFO(LogDev, "[Klombo] Trafiony! Gonie gracza");
 				}
 			}
 			b.lastHealth = hp;
+			b.lastShield = sh;
 		}
 
 		// najblizsza jagoda (pomijamy te, z ktorych zrezygnowalismy)
@@ -333,7 +402,7 @@ namespace KlomboAI
 		{
 			b.timer += dt;
 			FaceDirection(b.Pawn, b.dir);
-			AddMovementInput(b.Pawn, b.dir, WalkScale);
+			MoveDir(b, b.dir, WalkScale, dt);
 
 			// uderzyl w cos? (prawie sie nie przesunal mimo ruchu)
 			float moved = Dist2D(pos, b.lastPos);
@@ -390,7 +459,7 @@ namespace KlomboAI
 
 			FVector dir = Dir2D(pos, bp);
 			FaceDirection(b.Pawn, dir);
-			AddMovementInput(b.Pawn, dir, SeekScale);
+			MoveDir(b, dir, SeekScale, dt);
 			break;
 		}
 
@@ -449,14 +518,19 @@ namespace KlomboAI
 			FVector dir = Dir2D(pos, tp);
 			FaceDirection(b.Pawn, dir);
 
-			if (d > AttackRange)
+			if (b.pauseTimer > 0.f)
 			{
-				AddMovementInput(b.Pawn, dir, ChaseScale); // biegnie
+				b.pauseTimer -= dt; // po ciosie chwile stoi, potem goni dalej
+			}
+			else if (d > AttackRange)
+			{
+				MoveDir(b, dir, ChaseScale, dt); // biegnie
 			}
 			else if (b.attackCd <= 0.f)
 			{
 				DamagePlayer(b.target, AttackDamage);
 				b.attackCd = AttackCooldown;
+				b.pauseTimer = HitPauseSec;
 				b.aggroTimer = 0.f; // dopoki bije, nie odpuszcza
 				LOG_INFO(LogDev, "[Klombo] Uderzenie: -{} HP", (int)AttackDamage);
 			}
@@ -469,6 +543,36 @@ namespace KlomboAI
 			if (b.timer >= ChewSec) StartWalk(b);
 			break;
 		}
+		}
+
+		// chcielismy sie ruszac, a pionek stoi? -> przelacz na awaryjny ruch
+		if (b.wantedMove)
+		{
+			b.moveWanted += dt;
+			b.moveAccum += Dist2D(pos, b.lastPos);
+			if (b.moveWanted >= MoveFallbackSec)
+			{
+				if (b.moveAccum < 40.f && !b.useMoveTo)
+				{
+					b.useMoveTo = true;
+					LOG_INFO(LogDev, "[Klombo] AddMovementInput nie rusza pionka - przelaczam na MoveToLocation");
+				}
+				b.moveWanted = 0.f;
+				b.moveAccum = 0.f;
+			}
+		}
+		b.wantedMove = false;
+
+		// log diagnostyczny co kilka sekund
+		b.diagTimer += dt;
+		if (b.diagTimer >= DiagIntervalSec)
+		{
+			b.diagTimer = 0.f;
+			static const char* Names[] = { "Walk", "Rest", "Seek", "Pull", "Chew", "Chase" };
+			auto NP = NearestPlayer(Players, pos, 1e9f);
+			LOG_INFO(LogDev, "[Klombo] stan={} HP={} tarcza={} kontroler={} moveTo={} jagod={} graczy={} dystans_gracza={}",
+				Names[(int)b.state], b.lastHealth, b.lastShield, (bool)((APawn*)b.Pawn)->GetController(),
+				b.useMoveTo, Berries.size(), Players.size(), NP ? (int)Dist2D(pos, NP->GetActorLocation()) : -1);
 		}
 
 		b.lastPos = pos;
@@ -484,13 +588,34 @@ namespace KlomboAI
 		if (Brains.empty()) return;
 
 		std::vector<AFortPickup*> Berries;
+		std::vector<std::string> OtherNames;
 		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), PickupClass);
 		for (int i = 0; i < Pickups.Num(); i++)
 		{
 			auto Pk = (AFortPickup*)Pickups.at(i);
-			if (Pk && !Pk->IsActorBeingDestroyed() && IsBerry(Pk)) Berries.push_back(Pk);
+			if (Pk && !Pk->IsActorBeingDestroyed())
+			{
+				if (IsBerry(Pk)) Berries.push_back(Pk);
+				else if (OtherNames.size() < 6)
+				{
+					auto E = Pk->GetPrimaryPickupItemEntry();
+					auto D = E ? E->GetItemDefinition() : nullptr;
+					if (D) OtherNames.push_back(D->GetName());
+				}
+			}
 		}
+		int PickupCount = Pickups.Num();
 		Pickups.Free();
+
+		static float PickupDiagTimer = 0.f;
+		PickupDiagTimer += dt;
+		if (PickupDiagTimer >= DiagIntervalSec)
+		{
+			PickupDiagTimer = 0.f;
+			LOG_INFO(LogDev, "[Klombo] pickupow na mapie: {}, Klomberry: {}", PickupCount, Berries.size());
+			if (Berries.empty())
+				for (auto& n : OtherNames) LOG_INFO(LogDev, "[Klombo]   pickup: {}", n);
+		}
 
 		// zywi gracze (do poscigu)
 		std::vector<AFortPawn*> Players;
