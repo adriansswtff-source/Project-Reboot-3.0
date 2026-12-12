@@ -20,20 +20,22 @@ namespace KlomboAI
 
 		auto ObjectClass = FindObject<UClass>(L"/Script/CoreUObject.Object");
 		int Count = 0;
+		std::ofstream File("klombo_zasoby.txt"); // laduje w folderze gry (Binaries\\Win64)
 		for (auto O : GetAllObjectsOfClass<UObject>(ObjectClass))
 		{
 			if (!O->ClassPrivate) continue;
 			// najpierw tani filtr po klasie, bo sciezka kazdego obiektu trwalaby za dlugo
 			auto Class = O->ClassPrivate->GetName();
 			if (Class.find("Anim") == std::string::npos && Class.find("Ability") == std::string::npos
-				&& O->GetName().find("GA_") == std::string::npos) continue;
+				&& Class.find("Morph") == std::string::npos && O->GetName().find("GA_") == std::string::npos) continue;
 
 			auto Path = O->GetPathName();
 			auto L = Lower(Path);
 			if (L.find("buttercake") == std::string::npos && L.find("klombo") == std::string::npos) continue;
 
 			LOG_INFO(LogDev, "[Klombo] zasob: {} | {}", Class, Path);
-			if (++Count >= 300) break;
+			File << Class << " | " << Path << std::endl;
+			if (++Count >= 1000) break;
 		}
 		LOG_INFO(LogDev, "[Klombo] znalezionych zasobow: {}", Count);
 	}
@@ -324,6 +326,7 @@ namespace KlomboAI
 			b.seekTimer = 0.f;
 			SetState(b, State::Seek);
 			LOG_INFO(LogDev, "[Klombo] Widze Klomberry, ide po nia");
+			PlayAnim(b, FindMontage(FaceMontageName, { "notice", "excited", "happy", "surprise", "mouth" }));
 		}
 
 		auto BerryStillThere = [&](AFortPickup* p)
