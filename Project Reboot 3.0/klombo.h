@@ -829,3 +829,7 @@ namespace KlomboAI
 		Last = Now;
 
 		if (dt <= 0.f || dt > 1.f) ret
+		if (dt <= 0.f || dt > 1.f) return;
+		Tick(dt);
+	}
+}
