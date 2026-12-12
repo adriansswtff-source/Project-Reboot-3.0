@@ -1,13 +1,14 @@
 #pragma once
 
-// klombo.h v4 - AI Klombo dla Project Reboot 3.0 (S19.30). Header-only.
+// klombo.h v5 - AI Klombo dla Project Reboot 3.0 (S19.30). Header-only.
 //
 // Zachowanie (jak w prosbie):
 //   - chodzi WalkSec (30 s) w jedna strone, potem stoi RestSec (30 s) i losuje nowy kierunek
 //   - gdy w pobliskim zasiegu jest Klomberry (WID_Athena_ButterCakeFruit) - przerywa
 //     i idzie do niej, potem "wciaga" ja do pyska i zjada
-//   - gdy w cos uderzy (brak postepu) - zmienia kierunek
-//   - jest WOLNY (WalkScale / SeekScale); gdy go trafisz (spada mu HP), BIEGNIE na gracza
+//   - gdy uderzy w skale/sciane albo trafi na stromizne - zawraca
+//   - jagode zjada przy glowie (nie wchodzi na nia) i odpala animacje jedzenia
+//   - jest WOLNY (WalkScale / SeekScale); gdy zadasz mu lacznie 150 obrazen, BIEGNIE na gracza
 //     (ChaseScale) i zadaje AttackDamage (50) HP co AttackCooldown sekund
 //   - NIE TELEPORTUJE sie: ruch to prawdziwe AddMovementInput na pionku z kontrolerem AI,
 //     wiec animacje chodzenia graja same (zalezne od predkosci pionka).
@@ -43,14 +44,24 @@ namespace KlomboAI
 	inline float WalkSec = 30.f;        // tyle chodzi w jedna strone
 	inline float RestSec = 30.f;        // tyle stoi miedzy marszami
 	inline float SenseRadius = 4000.f;  // jak daleko "widzi" jagody
-	inline float EatRadius = 500.f;     // od tej odleglosci zaczyna wciagac (Klombo jest duzy)
+	inline float HeadForward = 900.f;   // glowa: tyle przed srodkiem Klombo (wieksze = staje dalej)
+	inline float HeadSide = 300.f;      // ... tyle w prawo (ujemne = w lewo), jagoda jest OBOK glowy
+	inline float HeadUp = 200.f;        // ... i tyle w gore
+	inline float EatSlack = 150.f;      // zapas, z ktorego zaczyna wciagac
 	inline float PullSec = 1.5f;        // czas wciagania jagody do pyska
 	inline float ChewSec = 3.f;         // pauza po zjedzeniu
 	inline float SeekTimeoutSec = 25.f; // po tylu sekundach rezygnuje z jednej jagody
-	inline float MouthForward = 350.f;  // gdzie jest "pysk": przed Klombo ...
-	inline float MouthUp = 150.f;       // ... i ponad ziemia
-	inline float StuckSec = 1.0f;       // tyle bez postepu = "uderzyl w cos"
+
+	// skaly i stromizny
+	inline float StuckSec = 1.2f;       // tyle bez postepu = "uderzyl w skale"
 	inline float MinMovePerSec = 30.f;  // minimalny postep uznawany za ruch
+	inline float ProbeDist = 120.f;     // co tyle drogi sprawdza nachylenie
+	inline float MaxSlope = 0.65f;      // wysokosc/dystans; 0.65 = ok. 33 stopnie, mniej = ostrozniejszy
+	inline float BackSec = 4.f;         // tyle sekund idzie do tylu po zawroceniu
+
+	// animacja jedzenia: puste = sam szuka montage Klombo ze slowem eat/consume/feed.
+	// Jak wybierze zla, wpisz tu nazwe z logu "[Klombo] montage: ..."
+	inline std::string EatMontageName = "";
 
 	// predkosc: 1.0 = pelna, mniej = wolniej (analogowy input)
 	inline float WalkScale = 0.3f;      // zwykle chodzenie - wolne
@@ -58,6 +69,7 @@ namespace KlomboAI
 	inline float ChaseScale = 1.0f;     // poscig za graczem - biegnie
 
 	// walka
+	inline float AggroDamage = 150.f;   // tyle obrazen (lacznie) musi dostac, zeby zaatakowac
 	inline float AttackDamage = 50.f;   // HP zadawane graczowi
 	inline float AttackRange = 450.f;   // z tej odleglosci bije
 	inline float AttackCooldown = 2.f;  // sekundy miedzy ciosami
@@ -84,7 +96,6 @@ namespace KlomboAI
 		std::vector<AActor*> ignored;
 
 		FVector lastPos{};
-		float stuckTimer = 0.f;
 		bool controllerTried = false;
 
 		// walka
@@ -95,6 +106,18 @@ namespace KlomboAI
 		float pauseTimer = 0.f;
 		float lastShield = -1.f;
 		bool damageSet = false;
+		float damageTaken = 0.f; // zebrane obrazenia do progu AggroDamage
+
+		// skaly / stromizny
+		FVector anchor{};
+		float probeTimer = 0.f;
+		FVector moveDir{};
+		FVector backDir{};
+		float backTimer = 0.f;
+		float sinceBack = 100.f;
+
+		// animacja
+		UObject* montage = nullptr;
 
 		// diagnostyka i awaryjny ruch
 		float diagTimer = 0.f;
@@ -185,6 +208,7 @@ namespace KlomboAI
 	{
 		if (dir.X == 0 && dir.Y == 0) return;
 		b.wantedMove = true;
+		b.moveDir = dir;
 
 		if (!b.useMoveTo) { AddMovementInput(b.Pawn, dir, scale); return; }
 
@@ -246,6 +270,103 @@ namespace KlomboAI
 		return Def && Def->GetName() == "WID_Athena_ButterCakeFruit";
 	}
 
+	// ---------- animacja jedzenia ----------
+	inline std::string Lower(std::string s)
+	{
+		std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+		return s;
+	}
+
+	// Szuka wsrod zaladowanych montage tych od Klombo; loguje wszystkie, zeby dalo sie wybrac recznie
+	inline UObject* FindEatMontage()
+	{
+		static UObject* Found = nullptr;
+		static bool Searched = false;
+		if (Searched) return Found;
+		Searched = true;
+
+		auto MontageClass = FindObject<UClass>(L"/Script/Engine.AnimMontage");
+		for (auto M : GetAllObjectsOfClass<UObject>(MontageClass))
+		{
+			auto Name = M->GetName();
+			auto L = Lower(Name);
+			if (L.find("buttercake") == std::string::npos && L.find("butter_cake") == std::string::npos
+				&& L.find("klombo") == std::string::npos) continue;
+
+			LOG_INFO(LogDev, "[Klombo] montage: {}", Name);
+			if (!EatMontageName.empty())
+			{
+				if (Name == EatMontageName) Found = M;
+			}
+			else if (!Found && (L.find("eat") != std::string::npos || L.find("consume") != std::string::npos
+				|| L.find("feed") != std::string::npos) && L.find("death") == std::string::npos)
+				Found = M;
+		}
+
+		if (Found) LOG_INFO(LogDev, "[Klombo] Animacja jedzenia: {}", Found->GetName());
+		else LOG_INFO(LogDev, "[Klombo] Nie znalazlem animacji jedzenia - zobacz liste montage wyzej");
+		return Found;
+	}
+
+	// Zeby animacje widzieli gracze (a nie tylko serwer), wpisujemy montage do replikowanych
+	// danych AbilitySystemComponent. SPRAWDZ: to najmniej pewna czesc.
+	inline void ReplicateMontage(AActor* Pawn, UObject* Montage)
+	{
+		auto AscOffset = Pawn->GetOffset("AbilitySystemComponent", false);
+		if (AscOffset == -1) return;
+		auto Asc = Pawn->Get<UObject*>(AscOffset);
+		if (!Asc) return;
+
+		auto RepOffset = Asc->GetOffset("RepAnimMontageInfo", false);
+		auto LocalOffset = Asc->GetOffset("LocalAnimMontageInfo", false);
+		static auto RepMontage = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilityRepAnimMontage", "AnimMontage", false);
+		static auto RepRate = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilityRepAnimMontage", "PlayRate", false);
+		static auto LocalMontage = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilityLocalAnimMontage", "AnimMontage", false);
+		static auto RepStruct = FindObject<UObject>(L"/Script/GameplayAbilities.GameplayAbilityRepAnimMontage");
+		static auto LocalStruct = FindObject<UObject>(L"/Script/GameplayAbilities.GameplayAbilityLocalAnimMontage");
+		if (!RepStruct || !LocalStruct || RepOffset == -1 || LocalOffset == -1 || RepMontage < 0 || LocalMontage < 0)
+		{
+			LOG_INFO(LogDev, "[Klombo] Brak danych replikacji montage - gracze moga nie widziec animacji");
+			return;
+		}
+
+		*(UObject**)(__int64(Asc) + LocalOffset + LocalMontage) = Montage;
+		*(UObject**)(__int64(Asc) + RepOffset + RepMontage) = Montage;
+		if (RepRate >= 0) *(float*)(__int64(Asc) + RepOffset + RepRate) = 1.f;
+		Pawn->ForceNetUpdate();
+	}
+
+	inline void PlayEatAnim(Brain& b)
+	{
+		static auto Fn = FindObject<UFunction>(L"/Script/Engine.Character.PlayAnimMontage");
+		auto Montage = FindEatMontage();
+		if (!Fn || !Montage) return;
+
+		struct { UObject* AnimMontage; float InPlayRate; unsigned char StartSectionName[8]; float ReturnValue; }
+			Params{ Montage, 1.f, {}, 0.f };
+		b.Pawn->ProcessEvent(Fn, &Params);
+
+		LOG_INFO(LogDev, "[Klombo] Animacja jedzenia, dlugosc: {}", Params.ReturnValue);
+		if (Params.ReturnValue > 0.f)
+		{
+			b.montage = Montage;
+			ReplicateMontage(b.Pawn, Montage);
+		}
+	}
+
+	inline void StopEatAnim(Brain& b)
+	{
+		static auto Fn = FindObject<UFunction>(L"/Script/Engine.Character.StopAnimMontage");
+		if (!b.montage) return;
+		if (Fn)
+		{
+			auto Montage = b.montage;
+			b.Pawn->ProcessEvent(Fn, &Montage);
+		}
+		ReplicateMontage(b.Pawn, nullptr);
+		b.montage = nullptr;
+	}
+
 	inline void DamagePlayer(AFortPawn* P, float Amount)
 	{
 		float remaining = Amount;
@@ -278,11 +399,14 @@ namespace KlomboAI
 	{
 		b.state = s;
 		b.timer = 0.f;
-		b.stuckTimer = 0.f;
+		b.probeTimer = 0.f;
+		b.anchor = b.Pawn->GetActorLocation();
 	}
 
 	inline void StartWalk(Brain& b)
 	{
+		StopEatAnim(b);
+		b.backTimer = 0.f;
 		b.dir = RandomDir();
 		b.hasDir = true;
 		SetState(b, State::Walk);
@@ -354,18 +478,32 @@ namespace KlomboAI
 			float sh = ((AFortPawn*)b.Pawn)->GetShield();
 			if (b.lastHealth < 0.f)
 				LOG_INFO(LogDev, "[Klombo] HP Klombo: {}", hp);
-			if ((b.lastHealth >= 0.f && hp < b.lastHealth - 0.01f && hp > 0.f) || (b.lastShield >= 0.f && sh < b.lastShield - 0.01f))
+			float dmg = 0.f;
+			if (b.lastHealth >= 0.f && hp < b.lastHealth) dmg += b.lastHealth - hp;
+			if (b.lastShield >= 0.f && sh < b.lastShield) dmg += b.lastShield - sh;
+
+			if (dmg > 0.01f && hp > 0.f)
 			{
-				auto T = NearestPlayer(Players, pos, LoseRange);
-				if (T)
+				if (b.state == State::Chase)
+					b.aggroTimer = 0.f; // dalej go bijesz - nie odpuszcza
+				else
 				{
-					b.target = T;
-					b.berry = nullptr;
-					b.aggroTimer = 0.f;
-					b.attackCd = 0.f;
-					b.pauseTimer = 0.f;
-					SetState(b, State::Chase);
-					LOG_INFO(LogDev, "[Klombo] Trafiony! Gonie gracza");
+					b.damageTaken += dmg;
+					LOG_INFO(LogDev, "[Klombo] Dostal {} obrazen, razem {}/{}", dmg, b.damageTaken, AggroDamage);
+					auto T = b.damageTaken >= AggroDamage - 0.01f ? NearestPlayer(Players, pos, LoseRange) : nullptr;
+					if (T)
+					{
+						StopEatAnim(b);
+						b.damageTaken = 0.f;
+						b.target = T;
+						b.berry = nullptr;
+						b.aggroTimer = 0.f;
+						b.attackCd = 0.f;
+						b.pauseTimer = 0.f;
+						b.backTimer = 0.f;
+						SetState(b, State::Chase);
+						LOG_INFO(LogDev, "[Klombo] Wkurzony! Gonie gracza");
+					}
 				}
 			}
 			b.lastHealth = hp;
@@ -383,7 +521,7 @@ namespace KlomboAI
 		}
 
 		// jagoda ma pierwszenstwo przed chodzeniem i odpoczynkiem
-		if ((b.state == State::Walk || b.state == State::Rest) && Nearest)
+		if ((b.state == State::Walk || b.state == State::Rest) && Nearest && b.backTimer <= 0.f)
 		{
 			b.berry = Nearest;
 			b.seekTimer = 0.f;
@@ -396,22 +534,20 @@ namespace KlomboAI
 			return p && std::find(Berries.begin(), Berries.end(), p) != Berries.end();
 		};
 
-		switch (b.state)
+		b.sinceBack += dt;
+		if (b.backTimer > 0.f) // zawraca po uderzeniu w skale
+		{
+			b.backTimer -= dt;
+			FaceDirection(b.Pawn, b.backDir);
+			MoveDir(b, b.backDir, b.state == State::Chase ? ChaseScale : WalkScale, dt);
+		}
+		else switch (b.state)
 		{
 		case State::Walk:
 		{
 			b.timer += dt;
 			FaceDirection(b.Pawn, b.dir);
 			MoveDir(b, b.dir, WalkScale, dt);
-
-			// uderzyl w cos? (prawie sie nie przesunal mimo ruchu)
-			float moved = Dist2D(pos, b.lastPos);
-			if (moved < MinMovePerSec * dt) b.stuckTimer += dt; else b.stuckTimer = 0.f;
-			if (b.stuckTimer > StuckSec)
-			{
-				b.dir = RandomDir();
-				b.stuckTimer = 0.f;
-			}
 
 			if (b.timer >= WalkSec)
 			{
@@ -440,206 +576,11 @@ namespace KlomboAI
 			FVector bp = b.berry->GetActorLocation();
 			float d = Dist2D(pos, bp);
 
-			if (d <= EatRadius)
+			if (d <= std::sqrt(HeadForward * HeadForward + HeadSide * HeadSide) + EatSlack)
 			{
 				b.pullStart = bp;
 				SetState(b, State::Pull);
 				FaceDirection(b.Pawn, Dir2D(pos, bp));
+				PlayEatAnim(b);
 				LOG_INFO(LogDev, "[Klombo] Wciagam jagode");
-				break;
-			}
-
-			if (b.seekTimer > SeekTimeoutSec) // nie moze dojsc - odpuszcza
-			{
-				b.ignored.push_back(b.berry);
-				b.berry = nullptr;
-				StartWalk(b);
-				break;
-			}
-
-			FVector dir = Dir2D(pos, bp);
-			FaceDirection(b.Pawn, dir);
-			MoveDir(b, dir, SeekScale, dt);
-			break;
-		}
-
-		case State::Pull:
-		{
-			if (!BerryStillThere(b.berry)) { b.berry = nullptr; StartWalk(b); break; }
-
-			b.timer += dt;
-			float t = (std::min)(b.timer / PullSec, 1.f);
-
-			// punkt "pyska": przed Klombo i lekko w gore
-			FVector fwd = b.Pawn->GetActorForwardVector();
-			FVector mouth((float)(pos.X + fwd.X * MouthForward),
-			              (float)(pos.Y + fwd.Y * MouthForward),
-			              (float)(pos.Z + MouthUp));
-
-			FVector np((float)(b.pullStart.X + (mouth.X - b.pullStart.X) * t),
-			           (float)(b.pullStart.Y + (mouth.Y - b.pullStart.Y) * t),
-			           (float)(b.pullStart.Z + (mouth.Z - b.pullStart.Z) * t));
-
-			// teleportujemy tylko jagode (wciagana), nie Klombo
-			b.berry->TeleportTo(np, b.berry->GetActorRotation());
-
-			if (t >= 1.f)
-			{
-				b.berry->K2_DestroyActor(); // zjedzona
-				b.berry = nullptr;
-				SetState(b, State::Chew);
-				LOG_INFO(LogDev, "[Klombo] Zjedzone");
-			}
-			break;
-		}
-
-		case State::Chase:
-		{
-			if (!b.target || std::find(Players.begin(), Players.end(), b.target) == Players.end())
-			{
-				b.target = nullptr;
-				StartWalk(b);
-				break;
-			}
-
-			b.aggroTimer += dt;
-			b.attackCd -= dt;
-			FVector tp = b.target->GetActorLocation();
-			float d = Dist2D(pos, tp);
-
-			if (d > LoseRange || b.aggroTimer > AggroSec)
-			{
-				b.target = nullptr;
-				StartWalk(b);
-				LOG_INFO(LogDev, "[Klombo] Odpuszczam poscig");
-				break;
-			}
-
-			FVector dir = Dir2D(pos, tp);
-			FaceDirection(b.Pawn, dir);
-
-			if (b.pauseTimer > 0.f)
-			{
-				b.pauseTimer -= dt; // po ciosie chwile stoi, potem goni dalej
-			}
-			else if (d > AttackRange)
-			{
-				MoveDir(b, dir, ChaseScale, dt); // biegnie
-			}
-			else if (b.attackCd <= 0.f)
-			{
-				DamagePlayer(b.target, AttackDamage);
-				b.attackCd = AttackCooldown;
-				b.pauseTimer = HitPauseSec;
-				b.aggroTimer = 0.f; // dopoki bije, nie odpuszcza
-				LOG_INFO(LogDev, "[Klombo] Uderzenie: -{} HP", (int)AttackDamage);
-			}
-			break;
-		}
-
-		case State::Chew:
-		{
-			b.timer += dt; // stoi i "przezuwa"
-			if (b.timer >= ChewSec) StartWalk(b);
-			break;
-		}
-		}
-
-		// chcielismy sie ruszac, a pionek stoi? -> przelacz na awaryjny ruch
-		if (b.wantedMove)
-		{
-			b.moveWanted += dt;
-			b.moveAccum += Dist2D(pos, b.lastPos);
-			if (b.moveWanted >= MoveFallbackSec)
-			{
-				if (b.moveAccum < 40.f && !b.useMoveTo)
-				{
-					b.useMoveTo = true;
-					LOG_INFO(LogDev, "[Klombo] AddMovementInput nie rusza pionka - przelaczam na MoveToLocation");
-				}
-				b.moveWanted = 0.f;
-				b.moveAccum = 0.f;
-			}
-		}
-		b.wantedMove = false;
-
-		// log diagnostyczny co kilka sekund
-		b.diagTimer += dt;
-		if (b.diagTimer >= DiagIntervalSec)
-		{
-			b.diagTimer = 0.f;
-			static const char* Names[] = { "Walk", "Rest", "Seek", "Pull", "Chew", "Chase" };
-			auto NP = NearestPlayer(Players, pos, 1e9f);
-			LOG_INFO(LogDev, "[Klombo] stan={} HP={} tarcza={} kontroler={} moveTo={} jagod={} graczy={} dystans_gracza={}",
-				Names[(int)b.state], b.lastHealth, b.lastShield, (bool)((APawn*)b.Pawn)->GetController(),
-				b.useMoveTo, Berries.size(), Players.size(), NP ? (int)Dist2D(pos, NP->GetActorLocation()) : -1);
-		}
-
-		b.lastPos = pos;
-	}
-
-	inline void Tick(float dt)
-	{
-		static auto PickupClass = FindObject<UClass>(L"/Script/FortniteGame.FortPickup");
-
-		static float RefreshTimer = 0.f;
-		RefreshTimer += dt;
-		if (RefreshTimer > 2.f) { RefreshBrains(); RefreshTimer = 0.f; }
-		if (Brains.empty()) return;
-
-		std::vector<AFortPickup*> Berries;
-		std::vector<std::string> OtherNames;
-		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), PickupClass);
-		for (int i = 0; i < Pickups.Num(); i++)
-		{
-			auto Pk = (AFortPickup*)Pickups.at(i);
-			if (Pk && !Pk->IsActorBeingDestroyed())
-			{
-				if (IsBerry(Pk)) Berries.push_back(Pk);
-				else if (OtherNames.size() < 6)
-				{
-					auto E = Pk->GetPrimaryPickupItemEntry();
-					auto D = E ? E->GetItemDefinition() : nullptr;
-					if (D) OtherNames.push_back(D->GetName());
-				}
-			}
-		}
-		int PickupCount = Pickups.Num();
-		Pickups.Free();
-
-		static float PickupDiagTimer = 0.f;
-		PickupDiagTimer += dt;
-		if (PickupDiagTimer >= DiagIntervalSec)
-		{
-			PickupDiagTimer = 0.f;
-			LOG_INFO(LogDev, "[Klombo] pickupow na mapie: {}, Klomberry: {}", PickupCount, Berries.size());
-			if (Berries.empty())
-				for (auto& n : OtherNames) LOG_INFO(LogDev, "[Klombo]   pickup: {}", n);
-		}
-
-		// zywi gracze (do poscigu)
-		std::vector<AFortPawn*> Players;
-		auto PlayerPawns = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerPawn::StaticClass());
-		for (int i = 0; i < PlayerPawns.Num(); i++)
-		{
-			auto PP = (AFortPawn*)PlayerPawns.at(i);
-			if (PP && !PP->IsActorBeingDestroyed() && PP->GetHealth() > 0.f) Players.push_back(PP);
-		}
-		PlayerPawns.Free();
-
-		for (auto& b : Brains) TickBrain(b, dt, Berries, Players);
-	}
-
-	// wywolywane z TickFlushHook
-	inline void OnServerTick()
-	{
-		using clock = std::chrono::steady_clock;
-		static auto Last = clock::now();
-		auto Now = clock::now();
-		float dt = std::chrono::duration<float>(Now - Last).count();
-		Last = Now;
-
-		if (dt <= 0.f || dt > 1.f) return;
-		Tick(dt);
-	}
-}
+	
