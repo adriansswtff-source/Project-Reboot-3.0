@@ -13,7 +13,7 @@
 //     wiec animacje chodzenia graja same (zalezne od predkosci pionka).
 //     Teleportowana jest tylko jagoda, ktora jest wciagana do pyska.
 //
-// NIEPRZETESTOWANE w grze. Miejsca do sprawdzenia: SPRAWDZ.
+// NIEPRZETESTOWANE w grze. Miejsca do spawdzenia: SPRAWDZ.
 
 #include "reboot.h"
 #include "Actor.h"
