@@ -828,7 +828,8 @@ namespace KlomboAI
 		float dt = std::chrono::duration<float>(Now - Last).count();
 		Last = Now;
 
-		if (dt <= 0.f || dt > 1.f) ret
+		Last = Now;
+
 		if (dt <= 0.f || dt > 1.f) return;
 		Tick(dt);
 	}
