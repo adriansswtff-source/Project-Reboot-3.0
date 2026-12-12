@@ -303,8 +303,14 @@ namespace KlomboAI
 				Found = M;
 		}
 
-		if (Found) LOG_INFO(LogDev, "[Klombo] Animacja jedzenia: {}", Found->GetName());
-		else LOG_INFO(LogDev, "[Klombo] Nie znalazlem animacji jedzenia - zobacz liste montage wyzej");
+		if (Found)
+		{
+			LOG_INFO(LogDev, "[Klombo] Animacja jedzenia: {}", Found->GetName());
+		}
+		else
+		{
+			LOG_INFO(LogDev, "[Klombo] Nie znalazlem animacji jedzenia - zobacz liste montage wyzej");
+		}
 		return Found;
 	}
 
@@ -822,7 +828,4 @@ namespace KlomboAI
 		float dt = std::chrono::duration<float>(Now - Last).count();
 		Last = Now;
 
-		if (dt <= 0.f || dt > 1.f) return;
-		Tick(dt);
-	}
-}
+		if (dt <= 0.f || dt > 1.f) ret
