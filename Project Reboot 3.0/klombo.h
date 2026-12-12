@@ -583,4 +583,246 @@ namespace KlomboAI
 				FaceDirection(b.Pawn, Dir2D(pos, bp));
 				PlayEatAnim(b);
 				LOG_INFO(LogDev, "[Klombo] Wciagam jagode");
-	
+				break;
+			}
+
+			if (b.seekTimer > SeekTimeoutSec) // nie moze dojsc - odpuszcza
+			{
+				b.ignored.push_back(b.berry);
+				b.berry = nullptr;
+				StartWalk(b);
+				break;
+			}
+
+			FVector dir = Dir2D(pos, bp);
+			FaceDirection(b.Pawn, dir);
+			MoveDir(b, dir, SeekScale, dt);
+			break;
+		}
+
+		case State::Pull:
+		{
+			if (!BerryStillThere(b.berry)) { b.berry = nullptr; StartWalk(b); break; }
+
+			b.timer += dt;
+			float t = (std::min)(b.timer / PullSec, 1.f);
+
+			// punkt obok glowy: przed Klombo, z boku i w gore
+			FVector fwd = b.Pawn->GetActorForwardVector();
+			FVector right = b.Pawn->GetActorRightVector();
+			FVector mouth((float)(pos.X + fwd.X * HeadForward + right.X * HeadSide),
+			              (float)(pos.Y + fwd.Y * HeadForward + right.Y * HeadSide),
+			              (float)(pos.Z + HeadUp));
+
+			FVector np((float)(b.pullStart.X + (mouth.X - b.pullStart.X) * t),
+			           (float)(b.pullStart.Y + (mouth.Y - b.pullStart.Y) * t),
+			           (float)(b.pullStart.Z + (mouth.Z - b.pullStart.Z) * t));
+
+			// teleportujemy tylko jagode (wciagana), nie Klombo
+			b.berry->TeleportTo(np, b.berry->GetActorRotation());
+
+			if (t >= 1.f)
+			{
+				b.berry->K2_DestroyActor(); // zjedzona
+				b.berry = nullptr;
+				SetState(b, State::Chew);
+				LOG_INFO(LogDev, "[Klombo] Zjedzone");
+			}
+			break;
+		}
+
+		case State::Chase:
+		{
+			if (!b.target || std::find(Players.begin(), Players.end(), b.target) == Players.end())
+			{
+				b.target = nullptr;
+				StartWalk(b);
+				break;
+			}
+
+			b.aggroTimer += dt;
+			b.attackCd -= dt;
+			FVector tp = b.target->GetActorLocation();
+			float d = Dist2D(pos, tp);
+
+			if (d > LoseRange || b.aggroTimer > AggroSec)
+			{
+				b.target = nullptr;
+				StartWalk(b);
+				LOG_INFO(LogDev, "[Klombo] Odpuszczam poscig");
+				break;
+			}
+
+			FVector dir = Dir2D(pos, tp);
+			FaceDirection(b.Pawn, dir);
+
+			if (b.pauseTimer > 0.f)
+			{
+				b.pauseTimer -= dt; // po ciosie chwile stoi, potem goni dalej
+			}
+			else if (d > AttackRange)
+			{
+				MoveDir(b, dir, ChaseScale, dt); // biegnie
+			}
+			else if (b.attackCd <= 0.f)
+			{
+				DamagePlayer(b.target, AttackDamage);
+				b.attackCd = AttackCooldown;
+				b.pauseTimer = HitPauseSec;
+				b.aggroTimer = 0.f; // dopoki bije, nie odpuszcza
+				LOG_INFO(LogDev, "[Klombo] Uderzenie: -{} HP", (int)AttackDamage);
+			}
+			break;
+		}
+
+		case State::Chew:
+		{
+			b.timer += dt; // stoi i "przezuwa"
+			if (b.timer >= ChewSec) StartWalk(b); // StartWalk konczy tez animacje
+			break;
+		}
+		}
+
+		// skala albo stromizna? -> zawroc
+		if (!b.wantedMove)
+		{
+			b.anchor = pos;
+			b.probeTimer = 0.f;
+		}
+		else
+		{
+			b.probeTimer += dt;
+			float dist = Dist2D(pos, b.anchor);
+			bool blocked = b.probeTimer >= StuckSec && dist < MinMovePerSec * StuckSec;
+			bool steep = false;
+			if (dist >= ProbeDist)
+			{
+				// podczas cofania nie patrzymy na nachylenie, inaczej krecilby sie w kolko
+				steep = b.backTimer <= 0.f && std::fabs((float)(pos.Z - b.anchor.Z)) / dist > MaxSlope;
+				b.anchor = pos;
+				b.probeTimer = 0.f;
+			}
+
+			// przy samym graczu to nie skala, tylko gracz
+			if (b.state == State::Chase && b.target && Dist2D(pos, b.target->GetActorLocation()) < HeadForward + 300.f)
+				blocked = steep = false;
+
+			if (blocked || steep)
+			{
+				// drugi raz w krotkim czasie = utknal w rogu, wtedy losowy kierunek
+				b.backDir = b.sinceBack < BackSec + 3.f ? RandomDir()
+					: FVector((float)-b.moveDir.X, (float)-b.moveDir.Y, 0);
+				b.backTimer = BackSec;
+				b.sinceBack = 0.f;
+				b.anchor = pos;
+				b.probeTimer = 0.f;
+
+				if (b.state == State::Seek) // tej jagody nie da sie dosiegnac
+				{
+					b.ignored.push_back(b.berry);
+					b.berry = nullptr;
+					SetState(b, State::Walk);
+				}
+				if (b.state == State::Walk) b.dir = b.backDir;
+				LOG_INFO(LogDev, "[Klombo] {} - zawracam", blocked ? "Skala" : "Stromo");
+			}
+		}
+
+		// chcielismy sie ruszac, a pionek stoi? -> przelacz na awaryjny ruch
+		if (b.wantedMove)
+		{
+			b.moveWanted += dt;
+			b.moveAccum += Dist2D(pos, b.lastPos);
+			if (b.moveWanted >= MoveFallbackSec)
+			{
+				if (b.moveAccum < 40.f && !b.useMoveTo)
+				{
+					b.useMoveTo = true;
+					LOG_INFO(LogDev, "[Klombo] AddMovementInput nie rusza pionka - przelaczam na MoveToLocation");
+				}
+				b.moveWanted = 0.f;
+				b.moveAccum = 0.f;
+			}
+		}
+		b.wantedMove = false;
+
+		// log diagnostyczny co kilka sekund
+		b.diagTimer += dt;
+		if (b.diagTimer >= DiagIntervalSec)
+		{
+			b.diagTimer = 0.f;
+			static const char* Names[] = { "Walk", "Rest", "Seek", "Pull", "Chew", "Chase" };
+			auto NP = NearestPlayer(Players, pos, 1e9f);
+			LOG_INFO(LogDev, "[Klombo] stan={} HP={} tarcza={} kontroler={} moveTo={} jagod={} graczy={} dystans_gracza={}",
+				Names[(int)b.state], b.lastHealth, b.lastShield, (bool)((APawn*)b.Pawn)->GetController(),
+				b.useMoveTo, Berries.size(), Players.size(), NP ? (int)Dist2D(pos, NP->GetActorLocation()) : -1);
+		}
+
+		b.lastPos = pos;
+	}
+
+	inline void Tick(float dt)
+	{
+		static auto PickupClass = FindObject<UClass>(L"/Script/FortniteGame.FortPickup");
+
+		static float RefreshTimer = 0.f;
+		RefreshTimer += dt;
+		if (RefreshTimer > 2.f) { RefreshBrains(); RefreshTimer = 0.f; }
+		if (Brains.empty()) return;
+
+		std::vector<AFortPickup*> Berries;
+		std::vector<std::string> OtherNames;
+		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), PickupClass);
+		for (int i = 0; i < Pickups.Num(); i++)
+		{
+			auto Pk = (AFortPickup*)Pickups.at(i);
+			if (Pk && !Pk->IsActorBeingDestroyed())
+			{
+				if (IsBerry(Pk)) Berries.push_back(Pk);
+				else if (OtherNames.size() < 6)
+				{
+					auto E = Pk->GetPrimaryPickupItemEntry();
+					auto D = E ? E->GetItemDefinition() : nullptr;
+					if (D) OtherNames.push_back(D->GetName());
+				}
+			}
+		}
+		int PickupCount = Pickups.Num();
+		Pickups.Free();
+
+		static float PickupDiagTimer = 0.f;
+		PickupDiagTimer += dt;
+		if (PickupDiagTimer >= DiagIntervalSec)
+		{
+			PickupDiagTimer = 0.f;
+			LOG_INFO(LogDev, "[Klombo] pickupow na mapie: {}, Klomberry: {}", PickupCount, Berries.size());
+			if (Berries.empty())
+				for (auto& n : OtherNames) LOG_INFO(LogDev, "[Klombo]   pickup: {}", n);
+		}
+
+		// zywi gracze (do poscigu)
+		std::vector<AFortPawn*> Players;
+		auto PlayerPawns = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerPawn::StaticClass());
+		for (int i = 0; i < PlayerPawns.Num(); i++)
+		{
+			auto PP = (AFortPawn*)PlayerPawns.at(i);
+			if (PP && !PP->IsActorBeingDestroyed() && PP->GetHealth() > 0.f) Players.push_back(PP);
+		}
+		PlayerPawns.Free();
+
+		for (auto& b : Brains) TickBrain(b, dt, Berries, Players);
+	}
+
+	// wywolywane z TickFlushHook
+	inline void OnServerTick()
+	{
+		using clock = std::chrono::steady_clock;
+		static auto Last = clock::now();
+		auto Now = clock::now();
+		float dt = std::chrono::duration<float>(Now - Last).count();
+		Last = Now;
+
+		if (dt <= 0.f || dt > 1.f) return;
+		Tick(dt);
+	}
+}
