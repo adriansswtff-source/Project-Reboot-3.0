@@ -17,6 +17,7 @@
 #include "FortItem.h"
 #include "GameplayStatics.h"
 #include "Vector.h"
+#include "Rotator.h"
 
 #include <random>
 #include <vector>
@@ -35,6 +36,11 @@ namespace KlomboAI
 	inline float RetargetSec = 8.f;    // max czas na jeden cel
 	inline float StuckSec = 0.6f;      // tyle bez postepu = "uderzyl w cos"
 	inline float MinMovePerSec = 30.f; // minimalny postep uznawany za ruch
+
+	// Ruch przez teleport malymi krokami - dziala nawet gdy AI Klombo blokuje AddMovementInput.
+	// Ustaw false, jesli chcesz tylko AddMovementInput.
+	inline bool UseTeleportMove = true;
+	inline float MoveSpeed = 350.f; // uu na sekunde (350 = ok. 3,5 m/s)
 
 	struct Brain
 	{
@@ -80,6 +86,21 @@ namespace KlomboAI
 		Pawn->ProcessEvent(Fn, &Params);
 	}
 
+	// Ruch: obrot w strone celu + maly krok teleportem
+	inline void StepToward(AActor* Pawn, const FVector& Dir, float dt)
+	{
+		if (!Pawn) return;
+		if (!UseTeleportMove) { AddMovementInput(Pawn, Dir); return; }
+		if (Dir.X == 0 && Dir.Y == 0) return;
+
+		FVector pos = Pawn->GetActorLocation();
+		FVector np(pos.X + Dir.X * MoveSpeed * dt, pos.Y + Dir.Y * MoveSpeed * dt, pos.Z);
+
+		FRotator rot = Pawn->GetActorRotation();
+		rot.Yaw = std::atan2(Dir.Y, Dir.X) * 57.2957795f;
+		Pawn->TeleportTo(np, rot);
+	}
+
 	// SPRAWDZ: pelna nazwa klasy pionka na 19.30 (powinna zawierac "ButterCake")
 	inline bool IsKlombo(AActor* Actor)
 	{
@@ -118,7 +139,26 @@ namespace KlomboAI
 
 			bool known = false;
 			for (auto& b : Brains) if (b.Pawn == P) { known = true; break; }
-			if (!known) { Brain nb; nb.Pawn = P; nb.LastPos = P->GetActorLocation(); Brains.push_back(nb); }
+			if (!known)
+			{
+				Brain nb; nb.Pawn = P; nb.LastPos = P->GetActorLocation(); Brains.push_back(nb);
+				LOG_INFO(LogDev, "[Klombo] Znaleziono: {}", P->GetFullName());
+			}
+		}
+
+		static int LastLogged = -1;
+		if ((int)Pawns.Num() != LastLogged)
+		{
+			LastLogged = Pawns.Num();
+			LOG_INFO(LogDev, "[Klombo] Pionkow na mapie: {}, sterowanych Klombo: {}", Pawns.Num(), Brains.size());
+
+			// nie znaleziono Klombo? wypisz klasy pionkow, zebysmy dopasowali nazwe
+			if (Brains.empty())
+			{
+				for (int i = 0; i < Pawns.Num() && i < 25; i++)
+					if (Pawns.at(i) && Pawns.at(i)->ClassPrivate)
+						LOG_INFO(LogDev, "[Klombo]   pionek: {}", Pawns.at(i)->ClassPrivate->GetName());
+			}
 		}
 		Pawns.Free();
 	}
@@ -165,7 +205,7 @@ namespace KlomboAI
 					b.HasTarget = false;
 					continue;
 				}
-				AddMovementInput(b.Pawn, Dir2D(pos, Nearest->GetActorLocation()));
+				StepToward(b.Pawn, Dir2D(pos, Nearest->GetActorLocation()), dt);
 			}
 			else
 			{
@@ -176,7 +216,7 @@ namespace KlomboAI
 					b.HasTarget = true;
 					b.WanderTimer = 0.f;
 				}
-				AddMovementInput(b.Pawn, Dir2D(pos, b.WanderTarget));
+				StepToward(b.Pawn, Dir2D(pos, b.WanderTarget), dt);
 			}
 
 			// wykrywanie kolizji: prawie sie nie przesunal mimo ruchu -> nowy kierunek
