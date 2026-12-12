@@ -1,4 +1,3 @@
-#include "klombo.h"
 #include "NetDriver.h"
 
 #include "reboot.h"
@@ -12,6 +11,7 @@
 #include "AssertionMacros.h"
 #include "bots.h"
 #include "gui.h"
+#include "klombo.h"
 
 enum class EChannelCloseReason : uint8
 {
