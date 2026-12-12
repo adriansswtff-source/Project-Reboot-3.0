@@ -1,3 +1,4 @@
+#include "klombo.h"
 #include "NetDriver.h"
 
 #include "reboot.h"
@@ -64,6 +65,9 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 	{
 		Bots::Tick();
 	} */
+
+	if (Globals::bStartedListening)
+		KlomboAI::OnServerTick();
 
 	if (Globals::bStartedListening)
 	{
