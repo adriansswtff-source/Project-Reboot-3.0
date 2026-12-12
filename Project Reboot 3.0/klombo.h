@@ -7,6 +7,8 @@
 //   - gdy w pobliskim zasiegu jest Klomberry (WID_Athena_ButterCakeFruit) - przerywa
 //     i idzie do niej, potem "wciaga" ja do pyska i zjada
 //   - gdy w cos uderzy (brak postepu) - zmienia kierunek
+//   - jest WOLNY (WalkScale / SeekScale); gdy go trafisz (spada mu HP), BIEGNIE na gracza
+//     (ChaseScale) i zadaje AttackDamage (50) HP co AttackCooldown sekund
 //   - NIE TELEPORTUJE sie: ruch to prawdziwe AddMovementInput na pionku z kontrolerem AI,
 //     wiec animacje chodzenia graja same (zalezne od predkosci pionka).
 //     Teleportowana jest tylko jagoda, ktora jest wciagana do pyska.
@@ -19,6 +21,8 @@
 #include "Controller.h"
 #include "AIController.h"
 #include "World.h"
+#include "FortPawn.h"
+#include "FortPlayerPawn.h"
 #include "FortPickup.h"
 #include "FortItem.h"
 #include "GameplayStatics.h"
@@ -47,7 +51,20 @@ namespace KlomboAI
 	inline float StuckSec = 1.0f;       // tyle bez postepu = "uderzyl w cos"
 	inline float MinMovePerSec = 30.f;  // minimalny postep uznawany za ruch
 
-	enum class State { Walk, Rest, Seek, Pull, Chew };
+	// predkosc: 1.0 = pelna, mniej = wolniej (analogowy input)
+	inline float WalkScale = 0.3f;      // zwykle chodzenie - wolne
+	inline float SeekScale = 0.4f;      // marsz po jagode
+	inline float ChaseScale = 1.0f;     // poscig za graczem - biegnie
+
+	// walka
+	inline float AttackDamage = 50.f;   // HP zadawane graczowi
+	inline float AttackRange = 450.f;   // z tej odleglosci bije
+	inline float AttackCooldown = 2.f;  // sekundy miedzy ciosami
+	inline float AggroSec = 30.f;       // tyle goni bez trafienia, potem odpuszcza
+	inline float LoseRange = 10000.f;   // dalej niz to - odpuszcza
+	inline bool DamageShieldFirst = false; // true = najpierw tarcza, potem HP
+
+	enum class State { Walk, Rest, Seek, Pull, Chew, Chase };
 
 	struct Brain
 	{
@@ -65,6 +82,12 @@ namespace KlomboAI
 		FVector lastPos{};
 		float stuckTimer = 0.f;
 		bool controllerTried = false;
+
+		// walka
+		float lastHealth = -1.f;
+		AFortPawn* target = nullptr;
+		float aggroTimer = 0.f;
+		float attackCd = 0.f;
 	};
 
 	inline std::vector<Brain> Brains;
@@ -165,6 +188,34 @@ namespace KlomboAI
 		return Def && Def->GetName() == "WID_Athena_ButterCakeFruit";
 	}
 
+	inline void DamagePlayer(AFortPawn* P, float Amount)
+	{
+		float remaining = Amount;
+		if (DamageShieldFirst)
+		{
+			float sh = P->GetShield();
+			float take = std::min(sh, remaining);
+			if (take > 0.f) { P->SetShield(sh - take); remaining -= take; }
+		}
+		if (remaining > 0.f)
+		{
+			// zostawiamy minimum 1 HP: SetHealth(0) nie uruchamia normalnej smierci gracza
+			P->SetHealth(std::max(P->GetHealth() - remaining, 1.f));
+		}
+	}
+
+	inline AFortPawn* NearestPlayer(const std::vector<AFortPawn*>& Players, const FVector& pos, float maxDist)
+	{
+		AFortPawn* best = nullptr;
+		float bd = maxDist;
+		for (auto P : Players)
+		{
+			float d = Dist2D(pos, P->GetActorLocation());
+			if (d < bd) { bd = d; best = P; }
+		}
+		return best;
+	}
+
 	inline void SetState(Brain& b, State s)
 	{
 		b.state = s;
@@ -224,12 +275,33 @@ namespace KlomboAI
 	}
 
 	// ---------- logika jednego Klombo ----------
-	inline void TickBrain(Brain& b, float dt, const std::vector<AFortPickup*>& Berries)
+	inline void TickBrain(Brain& b, float dt, const std::vector<AFortPickup*>& Berries, const std::vector<AFortPawn*>& Players)
 	{
 		if (!b.Pawn || b.Pawn->IsActorBeingDestroyed()) return;
 		EnsureController(b);
 
 		FVector pos = b.Pawn->GetActorLocation();
+
+		// trafiony? (HP Klombo spadlo od ostatniego ticka) -> goni najblizszego gracza
+		{
+			float hp = ((AFortPawn*)b.Pawn)->GetHealth();
+			if (b.lastHealth < 0.f)
+				LOG_INFO(LogDev, "[Klombo] HP Klombo: {}", hp);
+			if (b.lastHealth >= 0.f && hp < b.lastHealth - 0.01f && hp > 0.f)
+			{
+				auto T = NearestPlayer(Players, pos, LoseRange);
+				if (T)
+				{
+					b.target = T;
+					b.berry = nullptr;
+					b.aggroTimer = 0.f;
+					b.attackCd = 0.f;
+					SetState(b, State::Chase);
+					LOG_INFO(LogDev, "[Klombo] Trafiony! Gonie gracza");
+				}
+			}
+			b.lastHealth = hp;
+		}
 
 		// najblizsza jagoda (pomijamy te, z ktorych zrezygnowalismy)
 		AFortPickup* Nearest = nullptr;
@@ -261,7 +333,7 @@ namespace KlomboAI
 		{
 			b.timer += dt;
 			FaceDirection(b.Pawn, b.dir);
-			AddMovementInput(b.Pawn, b.dir);
+			AddMovementInput(b.Pawn, b.dir, WalkScale);
 
 			// uderzyl w cos? (prawie sie nie przesunal mimo ruchu)
 			float moved = Dist2D(pos, b.lastPos);
@@ -318,7 +390,7 @@ namespace KlomboAI
 
 			FVector dir = Dir2D(pos, bp);
 			FaceDirection(b.Pawn, dir);
-			AddMovementInput(b.Pawn, dir);
+			AddMovementInput(b.Pawn, dir, SeekScale);
 			break;
 		}
 
@@ -352,6 +424,45 @@ namespace KlomboAI
 			break;
 		}
 
+		case State::Chase:
+		{
+			if (!b.target || std::find(Players.begin(), Players.end(), b.target) == Players.end())
+			{
+				b.target = nullptr;
+				StartWalk(b);
+				break;
+			}
+
+			b.aggroTimer += dt;
+			b.attackCd -= dt;
+			FVector tp = b.target->GetActorLocation();
+			float d = Dist2D(pos, tp);
+
+			if (d > LoseRange || b.aggroTimer > AggroSec)
+			{
+				b.target = nullptr;
+				StartWalk(b);
+				LOG_INFO(LogDev, "[Klombo] Odpuszczam poscig");
+				break;
+			}
+
+			FVector dir = Dir2D(pos, tp);
+			FaceDirection(b.Pawn, dir);
+
+			if (d > AttackRange)
+			{
+				AddMovementInput(b.Pawn, dir, ChaseScale); // biegnie
+			}
+			else if (b.attackCd <= 0.f)
+			{
+				DamagePlayer(b.target, AttackDamage);
+				b.attackCd = AttackCooldown;
+				b.aggroTimer = 0.f; // dopoki bije, nie odpuszcza
+				LOG_INFO(LogDev, "[Klombo] Uderzenie: -{} HP", (int)AttackDamage);
+			}
+			break;
+		}
+
 		case State::Chew:
 		{
 			b.timer += dt; // stoi i "przezuwa"
@@ -381,7 +492,17 @@ namespace KlomboAI
 		}
 		Pickups.Free();
 
-		for (auto& b : Brains) TickBrain(b, dt, Berries);
+		// zywi gracze (do poscigu)
+		std::vector<AFortPawn*> Players;
+		auto PlayerPawns = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerPawn::StaticClass());
+		for (int i = 0; i < PlayerPawns.Num(); i++)
+		{
+			auto PP = (AFortPawn*)PlayerPawns.at(i);
+			if (PP && !PP->IsActorBeingDestroyed() && PP->GetHealth() > 0.f) Players.push_back(PP);
+		}
+		PlayerPawns.Free();
+
+		for (auto& b : Brains) TickBrain(b, dt, Berries, Players);
 	}
 
 	// wywolywane z TickFlushHook
