@@ -170,6 +170,8 @@ namespace KlomboAI
 		LOG_INFO(LogDev, "[Klombo] Nie moge odtworzyc: {}", Name);
 	}
 
+	inline std::vector<AActor*> Spat; // tego Klombo nie zjada z powrotem
+
 	inline void SpitItem(Brain& b, const std::vector<std::string>& Names, int Ammo, float Angle)
 	{
 		UObject* Def = nullptr;
@@ -194,7 +196,20 @@ namespace KlomboAI
 		             (float)(pos.Y + std::sin(Angle) * SpitDistance), b.groundZ);
 		EnablePullReplication(Pickup);
 		Pickup->TossPickup(Dest, nullptr, 0, true, 0, 0);
+		Spat.push_back(Pickup);
 		LOG_INFO(LogDev, "[Klombo] Wypluwam: {}", Def->GetName());
+	}
+
+	inline bool IsMythic(AFortPickup* Pickup)
+	{
+		auto Entry = Pickup->GetPrimaryPickupItemEntry();
+		UObject* Def = Entry ? (UObject*)Entry->GetItemDefinition() : nullptr;
+		if (!Def) return false;
+		auto Enum = FindObject<UEnum>(L"/Script/FortniteGame.EFortRarity");
+		auto Offset = Def->GetOffset("Rarity", false);
+		if (Enum && Offset != -1)
+			return Def->Get<unsigned char>(Offset) == (unsigned char)Enum->GetValue("Mythic");
+		return Def->GetName().find("_UR_") != std::string::npos;
 	}
 
 	inline void DamagePlayer(AFortPawn* P, float Amount)
@@ -358,9 +373,19 @@ namespace KlomboAI
 			if (d < Best) { Best = d; Nearest = Berry; }
 		}
 
-		bool calmDown = b.state == State::Chase && Nearest && Best <= CalmRadius;
+		AFortPickup* CalmBerry = nullptr;
+		float CalmBest = CalmRadius;
+		if (b.state == State::Chase)
+			for (auto P : Berries)
+			{
+				if (!IsBerry(P) || std::find(b.ignored.begin(), b.ignored.end(), (AActor*)P) != b.ignored.end()) continue;
+				float d = Dist2D(pos, P->GetActorLocation());
+				if (d < CalmBest) { CalmBest = d; CalmBerry = P; }
+			}
+		bool calmDown = CalmBerry != nullptr;
 		if (calmDown)
 		{
+			Nearest = CalmBerry;
 			StopAnim(b);
 			SetTilt(b, 0.f);
 			b.slamTimer = -1.f;
@@ -474,10 +499,13 @@ namespace KlomboAI
 
 			if (t >= 1.f)
 			{
+				bool ateBerry = IsBerry(b.berry);
+				bool ateMythic = !ateBerry && IsMythic(b.berry);
+				b.willSpit = ateMythic || (ateBerry && RandRange(0.f, 1.f) < SpitChance);
 				b.berry->K2_DestroyActor();
 				b.berry = nullptr;
 				SetState(b, State::Chew);
-				b.chewStep = 0;
+				b.chewStep = (ateBerry || ateMythic) ? 0 : 20;
 				LOG_INFO(LogDev, "[Klombo] Zjedzone");
 			}
 			break;
@@ -554,11 +582,15 @@ namespace KlomboAI
 		case State::Chew:
 		{
 			b.timer += dt;
+			if (b.chewStep == 20)
+			{
+				if (b.timer >= 2.f) StartWalk(b);
+				break;
+			}
 			if (b.chewStep == 0) { PlayNamed(b, ToHappyAnim); b.chewStep = 1; }
 			else if (b.chewStep == 1 && b.timer >= HappyAt) { PlayNamed(b, HappyAnim); b.chewStep = 2; }
 			else if (b.chewStep == 2 && b.timer >= SneezeAt)
 			{
-				b.willSpit = RandRange(0.f, 1.f) < SpitChance;
 				if (b.willSpit) PlayNamed(b, SneezeAnim);
 				else { LOG_INFO(LogDev, "[Klombo] Tym razem nic nie wypluwa"); }
 				b.chewStep = b.willSpit ? 3 : 4;
@@ -658,20 +690,13 @@ namespace KlomboAI
 		if (Brains.empty()) return;
 
 		std::vector<AFortPickup*> Berries;
-		std::vector<std::string> OtherNames;
 		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), PickupClass);
 		for (int i = 0; i < Pickups.Num(); i++)
 		{
 			auto Pk = (AFortPickup*)Pickups.at(i);
 			if (Pk && !Pk->IsActorBeingDestroyed())
 			{
-				if (IsBerry(Pk)) Berries.push_back(Pk);
-				else if (OtherNames.size() < 6)
-				{
-					auto E = Pk->GetPrimaryPickupItemEntry();
-					auto D = E ? E->GetItemDefinition() : nullptr;
-					if (D) OtherNames.push_back(D->GetName());
-				}
+				if (std::find(Spat.begin(), Spat.end(), (AActor*)Pk) == Spat.end()) Berries.push_back(Pk);
 			}
 		}
 		int PickupCount = Pickups.Num();
@@ -679,36 +704,4 @@ namespace KlomboAI
 
 		static float PickupDiagTimer = 0.f;
 		PickupDiagTimer += dt;
-		if (PickupDiagTimer >= DiagIntervalSec)
-		{
-			PickupDiagTimer = 0.f;
-			LOG_INFO(LogDev, "[Klombo] pickupow na mapie: {}, Klomberry: {}", PickupCount, Berries.size());
-			if (Berries.empty())
-				for (auto& n : OtherNames) LOG_INFO(LogDev, "[Klombo]   pickup: {}", n);
-		}
-
-		std::vector<AFortPawn*> Players;
-		auto PlayerPawns = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerPawn::StaticClass());
-		for (int i = 0; i < PlayerPawns.Num(); i++)
-		{
-			auto PP = (AFortPawn*)PlayerPawns.at(i);
-			if (PP && !PP->IsActorBeingDestroyed() && PP->GetHealth() > 0.f) Players.push_back(PP);
-		}
-		PlayerPawns.Free();
-
-		for (auto& b : Brains) TickBrain(b, dt, Berries, Players);
-	}
-
-	inline void OnServerTick()
-	{
-		using clock = std::chrono::steady_clock;
-		static auto Last = clock::now();
-		auto Now = clock::now();
-		float dt = std::chrono::duration<float>(Now - Last).count();
-		Last = Now;
-
-		if (dt <= 0.f || dt > 1.f) return;
-		Tick(dt);
-	}
-}
-// KONIEC PLIKU klombo2.h
+		if (Pi
