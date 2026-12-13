@@ -1,6 +1,6 @@
 #pragma once
 
-// klombo.h v7 (krotka wersja - ta sama logika, mniej komentarzy)
+// klombo.h v8 (krotka wersja - ta sama logika, mniej komentarzy)
 
 #include "reboot.h"
 #include "Actor.h"
@@ -69,7 +69,9 @@ namespace KlomboAI
 	inline float SeekScale = 0.4f;      // marsz po jagode
 	inline float ChaseScale = 1.0f;     // poscig za graczem - biegnie
 
-	inline float AggroDamage = 150.f;   // tyle obrazen (lacznie) musi dostac, zeby zaatakowac
+	inline float AggroDamage = 4.f;     // kazdy strzal zabiera mu 1 HP, po 4 sie wkurza
+	inline float SpitChance = 0.5f;     // szansa, ze po zjedzeniu cos wypluje (0.4 = 40%)
+	inline float CalmRadius = 2000.f;   // jagoda tak blisko uspokaja go w trakcie poscigu
 	inline float AttackDamage = 50.f;   // HP zadawane graczowi
 	inline float AttackRange = 450.f;   // z tej odleglosci bije
 	inline float AttackCooldown = 2.f;  // sekundy miedzy ciosami
@@ -119,6 +121,7 @@ namespace KlomboAI
 		float tilt = 0.f;
 		int chewStep = 0;
 		float groundZ = 0.f;
+		bool willSpit = false;
 
 		float diagTimer = 0.f;
 		float moveWanted = 0.f;
@@ -252,12 +255,4 @@ namespace KlomboAI
 
 	inline bool IsBerry(AFortPickup* Pickup)
 	{
-		auto Entry = Pickup->GetPrimaryPickupItemEntry();
-		if (!Entry) return false;
-		auto Def = Entry->GetItemDefinition();
-		return Def && Def->GetName() == "WID_Athena_ButterCakeFruit";
-	}
-}
-
-#include "klombo2.h"
-// KONIEC PLIKU klombo.h
+		auto Entry = Pickup->GetPrimaryPickupIte
