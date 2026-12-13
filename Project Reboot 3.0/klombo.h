@@ -67,7 +67,7 @@ namespace KlomboAI
 	inline float SeekScale = 0.4f;
 	inline float ChaseScale = 1.0f;
 
-	inline float AggroDamage = 4.f;     // kazdy strzal zabiera mu 1 HP, po 4 sie wkurza
+	inline float AggroDamage = 10.f;     // kazdy strzal zabiera mu 1 HP, po 4 sie wkurza
 	inline float SpitChance = 0.5f;     // szansa, ze po zjedzeniu cos wypluje (0.4 = 40%)
 	inline float CalmRadius = 2000.f;
 	inline float AttackDamage = 50.f;
