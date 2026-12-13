@@ -278,9 +278,3 @@ namespace KlomboAI
 	}
 
 	// Na
-		return Def && Def->GetName() == "WID_Athena_ButterCakeFruit";
-	}
-}
-
-#include "klombo2.h"
-// KONIEC PLIKU klombo.h
