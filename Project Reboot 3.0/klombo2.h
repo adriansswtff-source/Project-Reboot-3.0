@@ -76,7 +76,11 @@ namespace KlomboAI
 	inline void ReplicateMontage(AActor* Pawn, UObject* Montage)
 	{
 		auto AscOffset = Pawn->GetOffset("AbilitySystemComponent", false);
-		if (AscOffset == -1) return;
+		if (AscOffset == -1)
+		{
+			LOG_INFO(LogDev, "[Klombo] Brak AbilitySystemComponent - gracze nie zobacza animacji");
+			return;
+		}
 		auto Asc = Pawn->Get<UObject*>(AscOffset);
 		if (!Asc) return;
 
@@ -96,6 +100,9 @@ namespace KlomboAI
 		*(UObject**)(__int64(Asc) + LocalOffset + LocalMontage) = Montage;
 		*(UObject**)(__int64(Asc) + RepOffset + RepMontage) = Montage;
 		if (RepRate >= 0) *(float*)(__int64(Asc) + RepOffset + RepRate) = 1.f;
+		// nowy numer odtworzenia, zeby gracze zobaczyli tez powtorke tej samej animacji
+		static auto RepId = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilityRepAnimMontage", "PlayInstanceId", false);
+		if (RepId > 0 && Montage) (*(unsigned char*)(__int64(Asc) + RepOffset + RepId))++;
 		Pawn->ForceNetUpdate();
 	}
 
@@ -160,6 +167,47 @@ namespace KlomboAI
 			Berry->ProcessEvent(Fn, &Value);
 		}
 		Berry->ForceNetUpdate();
+	}
+
+	// Animacja po dokladnej nazwie (probuje tez z "_M")
+	inline void PlayNamed(Brain& b, const std::string& Name)
+	{
+		for (auto& Try : { Name, Name + "_M" })
+		{
+			auto O = FindObject<UObject>(Try, nullptr, ANY_PACKAGE);
+			if (!O || !O->ClassPrivate) continue;
+			if (O->ClassPrivate->GetName() == "AnimMontage") { PlayAnim(b, O); return; }
+			LOG_INFO(LogDev, "[Klombo] {} to {}, a nie montage", Try, O->ClassPrivate->GetName());
+		}
+		LOG_INFO(LogDev, "[Klombo] Nie moge odtworzyc: {}", Name);
+	}
+
+	// Przedmiot wylatuje z dziury na grzbiecie i spada obok Klombo
+	inline void SpitItem(Brain& b, const std::vector<std::string>& Names, int Ammo, float Angle)
+	{
+		UObject* Def = nullptr;
+		for (auto& N : Names)
+			if (!Def) Def = FindObject<UObject>(N, nullptr, ANY_PACKAGE);
+		if (!Def)
+		{
+			LOG_INFO(LogDev, "[Klombo] Nie ma w pamieci przedmiotu: {}", Names.front());
+			return;
+		}
+
+		FVector pos = b.Pawn->GetActorLocation();
+		PickupCreateData Data;
+		Data.ItemEntry = FFortItemEntry::MakeItemEntry((UFortItemDefinition*)Def, 1, Ammo);
+		Data.SpawnLocation = FVector(pos.X, pos.Y, (float)(pos.Z + BlowholeUp));
+		Data.bShouldFreeItemEntryWhenDeconstructed = true;
+
+		auto Pickup = AFortPickup::SpawnPickup(Data);
+		if (!Pickup) return;
+
+		FVector Dest((float)(pos.X + std::cos(Angle) * SpitDistance),
+		             (float)(pos.Y + std::sin(Angle) * SpitDistance), b.groundZ);
+		EnablePullReplication(Pickup);
+		Pickup->TossPickup(Dest, nullptr, 0, true, 0, 0);
+		LOG_INFO(LogDev, "[Klombo] Wypluwam: {}", Def->GetName());
 	}
 
 	inline void DamagePlayer(AFortPawn* P, float Amount)
@@ -326,7 +374,7 @@ namespace KlomboAI
 			b.seekTimer = 0.f;
 			SetState(b, State::Seek);
 			LOG_INFO(LogDev, "[Klombo] Widze Klomberry, ide po nia");
-			PlayAnim(b, FindMontage(FaceMontageName, { "notice", "excited", "happy", "surprise", "mouth" }));
+			PlayNamed(b, LuredAnim);
 		}
 
 		auto BerryStillThere = [&](AFortPickup* p)
@@ -382,7 +430,8 @@ namespace KlomboAI
 				SetState(b, State::Pull);
 				FaceDirection(b.Pawn, Dir2D(pos, bp));
 				EnablePullReplication(b.berry);
-				PlayAnim(b, FindMontage(EatMontageName, { "eat", "consume", "feed", "inhale", "suck", "vacuum" }));
+				b.groundZ = (float)bp.Z;
+				PlayNamed(b, VacuumAnim);
 				LOG_INFO(LogDev, "[Klombo] Wciagam jagode");
 				break;
 			}
@@ -397,7 +446,8 @@ namespace KlomboAI
 
 			FVector dir = Dir2D(pos, bp);
 			FaceDirection(b.Pawn, dir);
-			MoveDir(b, dir, SeekScale, dt);
+			if (b.seekTimer >= LuredSec) // najpierw mina, potem idzie
+				MoveDir(b, dir, SeekScale, dt);
 			break;
 		}
 
@@ -422,13 +472,13 @@ namespace KlomboAI
 			// teleportujemy tylko jagode (wciagana), nie Klombo
 			b.berry->TeleportTo(np, b.berry->GetActorRotation());
 			b.berry->ForceNetUpdate();
-			SetTilt(b, -12.f * std::sin(3.14159f * t)); // schyla glowe, wciaga
 
 			if (t >= 1.f)
 			{
 				b.berry->K2_DestroyActor(); // zjedzona
 				b.berry = nullptr;
 				SetState(b, State::Chew);
+				b.chewStep = 0;
 				LOG_INFO(LogDev, "[Klombo] Zjedzone");
 			}
 			break;
@@ -504,8 +554,18 @@ namespace KlomboAI
 
 		case State::Chew:
 		{
-			b.timer += dt; // stoi i "przezuwa"
-			SetTilt(b, -6.f * std::fabs(std::sin(b.timer * 6.f)));
+			b.timer += dt;
+			if (b.chewStep == 0) { PlayNamed(b, ToHappyAnim); b.chewStep = 1; }
+			else if (b.chewStep == 1 && b.timer >= HappyAt) { PlayNamed(b, HappyAnim); b.chewStep = 2; }
+			else if (b.chewStep == 2 && b.timer >= SneezeAt) { PlayNamed(b, SneezeAnim); b.chewStep = 3; }
+			else if (b.chewStep == 3 && b.timer >= SpitAt)
+			{
+				float ang = RandRange(0.f, 6.2831853f);
+				SpitItem(b, { "WID_WestSausage_Parallel_L_M" }, 20, ang); // rekawice Spider-Mana
+				SpitItem(b, { "WID_Assault_RedDotAR_Athena_UR_TheFoundation",
+				              "WID_Kcckevd_RedDotAR_Athena_UR_TheFoundation" }, 35, ang + 1.2f); // karabin Fundamenta
+				b.chewStep = 4;
+			}
 			if (b.timer >= ChewSec) StartWalk(b); // StartWalk konczy tez animacje
 			break;
 		}
