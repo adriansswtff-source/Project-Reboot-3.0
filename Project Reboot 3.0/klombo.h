@@ -1,6 +1,6 @@
 #pragma once
 
-// klombo.h v6 - AI Klombo dla Project Reboot 3.0 (S19.30). Header-only.
+// klombo.h v7 - AI Klombo dla Project Reboot 3.0 (S19.30). Header-only.
 //
 // Zachowanie (jak w prosbie):
 //   - chodzi WalkSec (30 s) w jedna strone, potem stoi RestSec (30 s) i losuje nowy kierunek
@@ -50,7 +50,7 @@ namespace KlomboAI
 	inline float HeadUp = 200.f;        // ... i tyle w gore
 	inline float EatSlack = 150.f;      // zapas, z ktorego zaczyna wciagac
 	inline float PullSec = 2.f;          // czas wciagania jagody do pyska
-	inline float ChewSec = 3.f;         // pauza po zjedzeniu
+	inline float ChewSec = 6.f;         // po zjedzeniu: radosc, kichniecie, przedmioty
 	inline float SeekTimeoutSec = 25.f; // po tylu sekundach rezygnuje z jednej jagody
 
 	// skaly i stromizny
@@ -60,14 +60,22 @@ namespace KlomboAI
 	inline float MaxSlope = 0.65f;      // wysokosc/dystans; 0.65 = ok. 33 stopnie, mniej = ostrozniejszy
 	inline float BackSec = 4.f;         // tyle sekund idzie do tylu po zawroceniu
 
-	// animacja jedzenia: puste = sam szuka montage Klombo ze slowem eat/consume/feed.
-	// Jak wybierze zla, wpisz tu nazwe z logu "[Klombo] montage: ..."
-	inline std::string EatMontageName = "";
-	inline std::string FaceMontageName = ""; // mina, gdy zobaczy jagode
-	inline std::string SlamMontageName = ""; // to samo dla uderzenia o ziemie
+	// animacje Klombo (nazwy z plikow gry)
+	inline const char* LuredAnim = "ButterCake_Lured_Start_M";     // zobaczyl jagode
+	inline const char* VacuumAnim = "ButterCake_Ability_Vacuum_M"; // wciaganie
+	inline const char* ToHappyAnim = "ButterCake_Facial_Neutral_To_Happy";
+	inline const char* HappyAnim = "ButterCake_Facial_Happy_Idle";
+	inline const char* SneezeAnim = "ButterCake_Ability_Sneeze_M"; // wyplucie
+	inline std::string SlamMontageName = ""; // uderzenie o ziemie: puste = szuka sam
 
-	// ruch calym cialem (przechyl), zeby cos bylo widac bez prawdziwej animacji.
-	// Gdy prawdziwe animacje dzialaja, ustaw false.
+	inline float LuredSec = 2.f;        // tyle stoi i robi mine, zanim podejdzie
+	inline float HappyAt = 1.f;         // po zjedzeniu: kiedy Happy_Idle
+	inline float SneezeAt = 2.5f;       // kiedy kicha
+	inline float SpitAt = 3.7f;         // kiedy wylatuja przedmioty (dopasuj do kichniecia)
+	inline float BlowholeUp = 900.f;    // wysokosc, z ktorej wylatuja
+	inline float SpitDistance = 1000.f; // jak daleko od Klombo spadaja
+
+	// uderzenie o ziemie: przechyl calego ciala, bo nie ma nazwy prawdziwej animacji
 	inline bool FakeAnim = true;
 	inline float RearAngle = 40.f;      // o ile stopni staje na tylnych nogach
 	inline float RearSec = 0.8f;        // czas podnoszenia sie
@@ -132,6 +140,8 @@ namespace KlomboAI
 		UObject* montage = nullptr;
 		float slamTimer = -1.f; // >= 0 = trwa uderzenie o ziemie
 		float tilt = 0.f;
+		int chewStep = 0;
+		float groundZ = 0.f;
 
 		// diagnostyka i awaryjny ruch
 		float diagTimer = 0.f;
@@ -267,22 +277,4 @@ namespace KlomboAI
 		return Pawn->GetController() != nullptr;
 	}
 
-	// Nazwa klasy Klombo: NPC_Pawn_ButterCake_A_C
-	inline bool IsKlombo(AActor* Actor)
-	{
-		if (!Actor || !Actor->ClassPrivate) return false;
-		auto Name = Actor->ClassPrivate->GetName();
-		std::transform(Name.begin(), Name.end(), Name.begin(), ::tolower);
-		return Name.find("buttercake") != std::string::npos || Name.find("klombo") != std::string::npos;
-	}
-
-	inline bool IsBerry(AFortPickup* Pickup)
-	{
-		auto Entry = Pickup->GetPrimaryPickupItemEntry();
-		if (!Entry) return false;
-		auto Def = Entry->GetItemDefinition();
-		return Def && Def->GetName() == "WID_Athena_ButterCakeFruit";
-	}
-}
-
-#include "klombo2.h" /
+	// Na
