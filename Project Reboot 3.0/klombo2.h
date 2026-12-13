@@ -8,33 +8,6 @@ namespace KlomboAI
 		return s;
 	}
 
-	inline void DumpKlomboAssets()
-	{
-		static bool Done = false;
-		if (Done) return;
-		Done = true;
-
-		auto ObjectClass = FindObject<UClass>(L"/Script/CoreUObject.Object");
-		int Count = 0;
-		std::ofstream File("klombo_zasoby.txt"); // laduje w folderze gry (Binaries\\Win64)
-		for (auto O : GetAllObjectsOfClass<UObject>(ObjectClass))
-		{
-			if (!O->ClassPrivate) continue;
-			auto Class = O->ClassPrivate->GetName();
-			if (Class.find("Anim") == std::string::npos && Class.find("Ability") == std::string::npos
-				&& Class.find("Morph") == std::string::npos && O->GetName().find("GA_") == std::string::npos) continue;
-
-			auto Path = O->GetPathName();
-			auto L = Lower(Path);
-			if (L.find("buttercake") == std::string::npos && L.find("klombo") == std::string::npos) continue;
-
-			LOG_INFO(LogDev, "[Klombo] zasob: {} | {}", Class, Path);
-			File << Class << " | " << Path << std::endl;
-			if (++Count >= 1000) break;
-		}
-		LOG_INFO(LogDev, "[Klombo] znalezionych zasobow: {}", Count);
-	}
-
 	inline UObject* FindMontage(const std::string& Wanted, const std::vector<std::string>& Keys)
 	{
 		static std::vector<std::pair<std::string, UObject*>> Cache;
@@ -305,7 +278,6 @@ namespace KlomboAI
 	{
 		if (!b.Pawn || b.Pawn->IsActorBeingDestroyed()) return;
 		EnsureController(b);
-		DumpKlomboAssets();
 
 		if (!b.damageSet)
 		{
@@ -666,17 +638,6 @@ namespace KlomboAI
 		}
 		b.wantedMove = false;
 
-		b.diagTimer += dt;
-		if (b.diagTimer >= DiagIntervalSec)
-		{
-			b.diagTimer = 0.f;
-			static const char* Names[] = { "Walk", "Rest", "Seek", "Pull", "Chew", "Chase" };
-			auto NP = NearestPlayer(Players, pos, 1e9f);
-			LOG_INFO(LogDev, "[Klombo] stan={} HP={} tarcza={} kontroler={} moveTo={} jagod={} graczy={} dystans_gracza={}",
-				Names[(int)b.state], b.lastHealth, b.lastShield, (bool)((APawn*)b.Pawn)->GetController(),
-				b.useMoveTo, Berries.size(), Players.size(), NP ? (int)Dist2D(pos, NP->GetActorLocation()) : -1);
-		}
-
 		b.lastPos = pos;
 	}
 
@@ -699,9 +660,30 @@ namespace KlomboAI
 				if (std::find(Spat.begin(), Spat.end(), (AActor*)Pk) == Spat.end()) Berries.push_back(Pk);
 			}
 		}
-		int PickupCount = Pickups.Num();
 		Pickups.Free();
 
-		static float PickupDiagTimer = 0.f;
-		PickupDiagTimer += dt;
-		if (Pi
+		std::vector<AFortPawn*> Players;
+		auto PlayerPawns = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerPawn::StaticClass());
+		for (int i = 0; i < PlayerPawns.Num(); i++)
+		{
+			auto PP = (AFortPawn*)PlayerPawns.at(i);
+			if (PP && !PP->IsActorBeingDestroyed() && PP->GetHealth() > 0.f) Players.push_back(PP);
+		}
+		PlayerPawns.Free();
+
+		for (auto& b : Brains) TickBrain(b, dt, Berries, Players);
+	}
+
+	inline void OnServerTick()
+	{
+		using clock = std::chrono::steady_clock;
+		static auto Last = clock::now();
+		auto Now = clock::now();
+		float dt = std::chrono::duration<float>(Now - Last).count();
+		Last = Now;
+
+		if (dt <= 0.f || dt > 1.f) return;
+		Tick(dt);
+	}
+}
+// KONIEC PLIKU klombo2.h
