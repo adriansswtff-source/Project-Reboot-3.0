@@ -1,7 +1,5 @@
 #pragma once
 
-// klombo.h v8 (krotka wersja - ta sama logika, mniej komentarzy)
-
 #include "reboot.h"
 #include "Actor.h"
 #include "Pawn.h"
@@ -27,22 +25,22 @@
 
 namespace KlomboAI
 {
-	inline float WalkSec = 30.f;        // tyle chodzi w jedna strone
-	inline float RestSec = 30.f;        // tyle stoi miedzy marszami
+	inline float WalkSec = 30.f;
+	inline float RestSec = 30.f;
 	inline float SenseRadius = 4000.f;  // jak daleko "widzi" jagody
 	inline float HeadForward = 900.f;   // glowa: tyle przed srodkiem Klombo (wieksze = staje dalej)
 	inline float HeadSide = 300.f;      // ... tyle w prawo (ujemne = w lewo), jagoda jest OBOK glowy
-	inline float HeadUp = 200.f;        // ... i tyle w gore
-	inline float EatSlack = 150.f;      // zapas, z ktorego zaczyna wciagac
-	inline float PullSec = 2.f;          // czas wciagania jagody do pyska
-	inline float ChewSec = 6.f;         // po zjedzeniu: radosc, kichniecie, przedmioty
-	inline float SeekTimeoutSec = 25.f; // po tylu sekundach rezygnuje z jednej jagody
+	inline float HeadUp = 200.f;
+	inline float EatSlack = 150.f;
+	inline float PullSec = 2.f;
+	inline float ChewSec = 6.f;
+	inline float SeekTimeoutSec = 25.f;
 
 	inline float StuckSec = 1.2f;       // tyle bez postepu = "uderzyl w skale"
-	inline float MinMovePerSec = 30.f;  // minimalny postep uznawany za ruch
-	inline float ProbeDist = 120.f;     // co tyle drogi sprawdza nachylenie
+	inline float MinMovePerSec = 30.f;
+	inline float ProbeDist = 120.f;
 	inline float MaxSlope = 0.65f;      // wysokosc/dystans; 0.65 = ok. 33 stopnie, mniej = ostrozniejszy
-	inline float BackSec = 4.f;         // tyle sekund idzie do tylu po zawroceniu
+	inline float BackSec = 4.f;
 
 	inline const char* LuredAnim = "ButterCake_Lured_Start_M";     // zobaczyl jagode
 	inline const char* VacuumAnim = "ButterCake_Ability_Vacuum_M"; // wciaganie
@@ -51,36 +49,36 @@ namespace KlomboAI
 	inline const char* SneezeAnim = "ButterCake_Ability_Sneeze_M"; // wyplucie
 	inline std::string SlamMontageName = ""; // uderzenie o ziemie: puste = szuka sam
 
-	inline float LuredSec = 2.f;        // tyle stoi i robi mine, zanim podejdzie
-	inline float HappyAt = 1.f;         // po zjedzeniu: kiedy Happy_Idle
-	inline float SneezeAt = 2.5f;       // kiedy kicha
-	inline float SpitAt = 3.7f;         // kiedy wylatuja przedmioty (dopasuj do kichniecia)
-	inline float BlowholeUp = 900.f;    // wysokosc, z ktorej wylatuja
-	inline float SpitDistance = 1000.f; // jak daleko od Klombo spadaja
+	inline float LuredSec = 2.f;
+	inline float HappyAt = 1.f;
+	inline float SneezeAt = 2.5f;
+	inline float SpitAt = 3.7f;
+	inline float BlowholeUp = 900.f;
+	inline float SpitDistance = 1000.f;
 
 	inline bool FakeAnim = true;
-	inline float RearAngle = 40.f;      // o ile stopni staje na tylnych nogach
-	inline float RearSec = 0.8f;        // czas podnoszenia sie
-	inline float HoldSec = 0.3f;        // chwila w gorze
-	inline float DropSec = 0.15f;       // opadanie = uderzenie
-	inline float SlamRadius = 800.f;    // w tej odleglosci uderzenie trafia
+	inline float RearAngle = 40.f;
+	inline float RearSec = 0.8f;
+	inline float HoldSec = 0.3f;
+	inline float DropSec = 0.15f;
+	inline float SlamRadius = 800.f;
 
-	inline float WalkScale = 0.3f;      // zwykle chodzenie - wolne
-	inline float SeekScale = 0.4f;      // marsz po jagode
-	inline float ChaseScale = 1.0f;     // poscig za graczem - biegnie
+	inline float WalkScale = 0.3f;
+	inline float SeekScale = 0.4f;
+	inline float ChaseScale = 1.0f;
 
 	inline float AggroDamage = 4.f;     // kazdy strzal zabiera mu 1 HP, po 4 sie wkurza
 	inline float SpitChance = 0.5f;     // szansa, ze po zjedzeniu cos wypluje (0.4 = 40%)
-	inline float CalmRadius = 2000.f;   // jagoda tak blisko uspokaja go w trakcie poscigu
-	inline float AttackDamage = 50.f;   // HP zadawane graczowi
-	inline float AttackRange = 450.f;   // z tej odleglosci bije
-	inline float AttackCooldown = 2.f;  // sekundy miedzy ciosami
-	inline float AggroSec = 30.f;       // tyle goni bez trafienia, potem odpuszcza
-	inline float LoseRange = 10000.f;   // dalej niz to - odpuszcza
-	inline bool DamageShieldFirst = false; // true = najpierw tarcza, potem HP
-	inline float HitPauseSec = 1.5f;    // po ciosie stoi tyle sekund, potem goni dalej
-	inline float DiagIntervalSec = 5.f; // co ile sekund log diagnostyczny [Klombo]
-	inline float MoveFallbackSec = 4.f; // tyle bez ruchu -> przelacza na MoveToLocation
+	inline float CalmRadius = 2000.f;
+	inline float AttackDamage = 50.f;
+	inline float AttackRange = 450.f;
+	inline float AttackCooldown = 2.f;
+	inline float AggroSec = 30.f;
+	inline float LoseRange = 10000.f;
+	inline bool DamageShieldFirst = false;
+	inline float HitPauseSec = 1.5f;
+	inline float DiagIntervalSec = 5.f;
+	inline float MoveFallbackSec = 4.f;
 
 	enum class State { Walk, Rest, Seek, Pull, Chew, Chase };
 
@@ -255,4 +253,13 @@ namespace KlomboAI
 
 	inline bool IsBerry(AFortPickup* Pickup)
 	{
-		auto Entry = Pickup->GetPrimaryPickupIte
+		auto Entry = Pickup->GetPrimaryPickupItemEntry();
+		if (!Entry) return false;
+		auto Def = Entry->GetItemDefinition();
+		return Def && Def->GetName() == "WID_Athena_ButterCakeFruit";
+	}
+}
+
+#include "klombo2.h"
+// KONIEC PLIKU klombo.h
+
