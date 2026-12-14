@@ -18,15 +18,16 @@
 #include "GameplayStatics.h"
 #include "GameplayTagContainer.h"
 #include "FortWeaponItemDefinition.h"
+#include "klombo.h"
 
 namespace BotAI
 {
 	// ===================== USTAWIENIA =====================
 	static const bool  Enabled = true;
 	static const int   BotCount = 99;          // na test ustaw np. 10
-	static const float StartDelay = 10.f;      // ile sekund po wyskoczeniu z autobusu boty sie pojawiaja
+	static const float StartDelay = 10.f;      // ile sekund po wejsciu pierwszego gracza boty pojawiaja sie na wyspie
 	static const float SpawnInterval = 0.25f;  // co ile sekund pojawia sie kolejny bot
-	static const float PeaceTime = 30.f;       // tyle sekund od pierwszego bota nikt nie strzela
+	static const float PeaceTime = 8.f;        // tyle sekund po zrzucie na mape nikt nie atakuje pierwszy
 	static const float Damage = 10.f;          // obrazenia jednego trafienia
 	static const float FireInterval = 0.6f;    // przerwa miedzy strzalami
 	static const float SightRange = 7000.f;    // jak daleko widza przed soba
@@ -71,7 +72,10 @@ namespace BotAI
 		float NextShot = 0.f;
 		float LastAttacked = -100.f;
 		float LastSeen = -100.f;
-		float LastHealth = 200.f;
+		float LastHealth = -1.f;
+		int Orient = -1;
+		bool bDeployed = false;
+		FVector Home;
 		bool bMissedFirst = false;
 		bool bMoving = false;
 		bool bEngaging = false;
@@ -105,7 +109,9 @@ namespace BotAI
 	static float NextChestScan = 0.f;
 	static float NextWallScan = 0.f;
 	static float PhaseStart = -1.f;
-	static float FirstSpawn = -1.f;
+	static float DeployTime = -1.f;
+	static float NextDiag = 0.f;
+	static bool bWarmup = false;
 	static float NextSpawn = 0.f;
 	static int Spawned = 0;
 
@@ -171,6 +177,41 @@ namespace BotAI
 		Controller->Get<FRotator>(ControlRotationOffset) = Rot;
 	}
 
+	static void SetAim(AController* Controller, const FVector& Dir)
+	{
+		FRotator Rot{};
+		Rot.Yaw = std::atan2((float)Dir.Y, (float)Dir.X) * 57.29578f;
+
+		static auto ControlRotationOffset = Controller->GetOffset("ControlRotation");
+		Controller->Get<FRotator>(ControlRotationOffset) = Rot;
+	}
+
+	// true = bot obraca sie tam gdzie idzie, false = my go obracamy (celowanie)
+	static void SetOrient(APawn* Pawn, bool bToMovement)
+	{
+		static auto CharacterMovementOffset = Pawn->GetOffset("CharacterMovement");
+		auto Movement = Pawn->Get<UObject*>(CharacterMovementOffset);
+
+		if (!Movement)
+			return;
+
+		static auto OrientOffset = Movement->GetOffset("bOrientRotationToMovement");
+		static auto OrientMask = GetFieldMask(Movement->GetProperty("bOrientRotationToMovement"));
+		static auto DesiredOffset = Movement->GetOffset("bUseControllerDesiredRotation");
+		static auto DesiredMask = GetFieldMask(Movement->GetProperty("bUseControllerDesiredRotation"));
+		static auto RateOffset = Movement->GetOffset("RotationRate");
+		static auto YawOffset = Pawn->GetOffset("bUseControllerRotationYaw");
+		static auto YawMask = GetFieldMask(Pawn->GetProperty("bUseControllerRotationYaw"));
+
+		Movement->SetBitfieldValue(OrientOffset, OrientMask, bToMovement);
+		Movement->SetBitfieldValue(DesiredOffset, DesiredMask, false);
+		Pawn->SetBitfieldValue(YawOffset, YawMask, false);
+
+		FRotator Rate{};
+		Rate.Yaw = 720.f;
+		Movement->Get<FRotator>(RateOffset) = Rate;
+	}
+
 	static void Jump(APawn* Pawn)
 	{
 		static auto StopFn = FindObject<UFunction>(L"/Script/Engine.Character.StopJumping");
@@ -233,29 +274,98 @@ namespace BotAI
 		return Count;
 	}
 
-	static void GiveWeapon(AController* Controller)
+	// Zwykly pistolet
+	static UFortItemDefinition* GetPistol()
 	{
+		static UFortItemDefinition* Pistol = nullptr;
+		static float NextTry = 0.f;
+
+		float Now = UGameplayStatics::GetTimeSeconds(GetWorld());
+
+		if (Pistol || Now < NextTry)
+			return Pistol;
+
+		NextTry = Now + 10.f;
+
+		static auto RangedClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
+
+		const wchar_t* Paths[] = {
+			L"/Game/Athena/Items/Weapons/WID_Pistol_SemiAuto_Athena_C_Ore_T02.WID_Pistol_SemiAuto_Athena_C_Ore_T02",
+			L"/Game/Athena/Items/Weapons/WID_Pistol_SemiAuto_Athena_UC_Ore_T03.WID_Pistol_SemiAuto_Athena_UC_Ore_T03"
+		};
+
+		for (auto Path : Paths)
+		{
+			Pistol = LoadObject<UFortItemDefinition>(Path, RangedClass);
+
+			if (Pistol)
+				break;
+		}
+
+		// nie ma takiego na tym sezonie - bierzemy dowolny pistolet, a jak nie to karabin
+		if (!Pistol)
+		{
+			auto All = GetAllObjectsOfClass<UFortItemDefinition>(RangedClass);
+
+			for (auto Item : All)
+			{
+				auto Name = Item->GetName();
+
+				if (Name.find("WID_Pistol") == 0 && Name.find("Athena") != std::string::npos)
+				{
+					Pistol = Item;
+					break;
+				}
+			}
+
+			for (auto Item : All)
+			{
+				if (!Pistol && Item->GetName().find("WID_Assault") == 0)
+					Pistol = Item;
+			}
+		}
+
+		if (Pistol)
+		{
+			LOG_INFO(LogDev, "[BotAI] bron botow: {}", Pistol->GetName());
+		}
+		else
+		{
+			LOG_INFO(LogDev, "[BotAI] nie znaleziono zadnej broni!");
+		}
+
+		return Pistol;
+	}
+
+	// Daje pistolet i bierze go do reki
+	static void HoldPistol(AController* Controller, AFortPawn* Pawn)
+	{
+		auto PlayerController = Cast<AFortPlayerController>(Controller);
 		auto Inventory = GetInventory(Controller);
-		auto Pawn = (AFortPawn*)Controller->GetPawn();
+		auto Definition = GetPistol();
 
-		if (!Inventory || !Pawn)
+		if (!PlayerController || !Inventory || !Definition)
 			return;
 
-		auto Definition = FindObject<UFortItemDefinition>(L"/Game/Athena/Items/Weapons/WID_Assault_Auto_Athena_R_Ore_T03.WID_Assault_Auto_Athena_R_Ore_T03");
+		auto Instance = Inventory->FindItemInstance(Definition);
 
-		if (!Definition)
-			Definition = FindObject<UFortItemDefinition>(L"/Game/Athena/Items/Weapons/WID_Assault_Auto_Athena_C_Ore_T02.WID_Assault_Auto_Athena_C_Ore_T02");
+		if (!Instance)
+		{
+			auto Result = Inventory->AddItem(Definition, nullptr, 1);
+			Inventory->Update();
 
-		auto WeaponDefinition = Definition ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr;
+			if (Result.first.size() > 0)
+				Instance = Result.first.at(0);
+		}
 
-		if (!WeaponDefinition)
+		if (!Instance)
 			return;
 
-		auto Result = Inventory->AddItem(Definition, nullptr, 1);
-		Inventory->Update();
+		auto Guid = Instance->GetItemEntry()->GetItemGuid();
+		auto Weapon = Pawn->GetCurrentWeapon();
 
-		if (Result.first.size() > 0 && Result.first.at(0))
-			Pawn->EquipWeaponDefinition(WeaponDefinition, Result.first.at(0)->GetItemEntry()->GetItemGuid());
+		if (!Weapon || !(Weapon->GetItemEntryGuid() == Guid))
+			AFortPlayerController::ServerExecuteInventoryItemHook(PlayerController, Guid);
 	}
 
 	// Zbiera to co wypadlo ze skrzynki
@@ -419,17 +529,33 @@ namespace BotAI
 	{
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
 		auto& Players = GameMode->GetAlivePlayers();
-		auto MyState = Cast<AFortPlayerStateAthena>(Controller->GetPlayerState());
-
 		FVector Pos = Pawn->GetActorLocation();
 		FVector Forward = Pawn->GetActorForwardVector();
 
 		std::vector<std::pair<float, AFortPawn*>> Candidates;
 
+		std::vector<AController*> Others;
+
 		for (int i = 0; i < Players.Num(); ++i)
 		{
-			auto Other = (AController*)Players.at(i);
+			auto Player = (AController*)Players.at(i);
+			bool bIsOurBot = false;
 
+			for (auto& Bot_ : AllBots)
+			{
+				if (Bot_.Controller.Obj == Player)
+					bIsOurBot = true;
+			}
+
+			if (!bIsOurBot)
+				Others.push_back(Player);
+		}
+
+		for (auto& Bot_ : AllBots)
+			Others.push_back((AController*)Bot_.Controller.Get());
+
+		for (auto Other : Others)
+		{
 			if (!Other || Other == Controller)
 				continue;
 
@@ -448,11 +574,6 @@ namespace BotAI
 			bool bInFront = (float)(To.X * Forward.X + To.Y * Forward.Y) > 0.35f;
 
 			if (!bAllAround && !bInFront && Distance > HearRange)
-				continue;
-
-			auto OtherState = Cast<AFortPlayerStateAthena>(Other->GetPlayerState());
-
-			if (!OtherState || (MyState && OtherState->GetTeamIndex() == MyState->GetTeamIndex()))
 				continue;
 
 			Candidates.push_back({ Distance, OtherPawn });
@@ -518,9 +639,10 @@ namespace BotAI
 		if (Left <= 0.f)
 			return;
 
-		if (Health - Left > 0.f)
+		if (Health - Left > 0.f || bWarmup)
 		{
-			Victim->SetHealth(Health - Left);
+			// na wyspie startowej nie zabijaja
+			Victim->SetHealth(Health - Left > 1.f ? Health - Left : 1.f);
 			return;
 		}
 
@@ -568,7 +690,7 @@ namespace BotAI
 		// ktos zabral nam zycie?
 		float Health = Pawn->GetHealth() + Pawn->GetShield();
 
-		if (Health < B.LastHealth - 0.5f)
+		if (B.LastHealth >= 0.f && Health < B.LastHealth - 0.5f)
 		{
 			auto Attacker = FindTarget(Controller, Pawn, true);
 
@@ -588,7 +710,8 @@ namespace BotAI
 		B.LastHealth = Health;
 
 		bool bAttacked = Now - B.LastAttacked < AttackMemory;
-		bool bPeace = Now - FirstSpawn < PeaceTime;
+		// na wyspie i tuz po zrzucie nie atakuja pierwsi, ale oddaja
+		bool bPeace = !bAttacked && (bWarmup || Now - DeployTime < PeaceTime);
 
 		// 1. cel
 		auto Target = (AFortPawn*)B.Target.Get();
@@ -615,7 +738,7 @@ namespace BotAI
 		}
 
 		// uciekamy z burzy, chyba ze ktos nas atakuje
-		B.bEngaging = Target && !bPeace && (bAttacked || !bOutside);
+		B.bEngaging = Target && (bAttacked || !bOutside);
 
 		if (B.bEngaging)
 		{
@@ -623,7 +746,7 @@ namespace BotAI
 			return;
 		}
 
-		if (bAttacked && !bPeace)
+		if (bAttacked)
 		{
 			// atakowany, ale napastnik zniknal - czekamy i sie rozgladamy
 			auto LastTarget = (AActor*)B.Target.Get();
@@ -646,7 +769,7 @@ namespace BotAI
 		{
 			auto Chest = (ABuildingContainer*)B.Chest.Get();
 
-			if (CountItems(Controller) >= FullInventory)
+			if (bWarmup || CountItems(Controller) >= FullInventory)
 			{
 				Chest = nullptr;
 				B.Chest.Set(nullptr);
@@ -680,6 +803,19 @@ namespace BotAI
 					B.BadChests.push_back(Chest);
 					B.Chest.Set(nullptr);
 				}
+			}
+			else if (bWarmup)
+			{
+				// spacer po wyspie
+				if (!B.bHasWander || Dist2D(Pos, B.WanderPoint) < 200.f)
+				{
+					B.WanderPoint = B.Home;
+					B.WanderPoint.X += (rand() % 3001) - 1500;
+					B.WanderPoint.Y += (rand() % 3001) - 1500;
+					B.bHasWander = true;
+				}
+
+				Goal = B.WanderPoint;
 			}
 			else
 			{
@@ -715,7 +851,7 @@ namespace BotAI
 			if (B.Stuck >= 1)
 				Jump(Pawn);
 
-			if (B.Stuck >= 2)
+			if (B.Stuck >= 2 && !bWarmup)
 				BreakObstacle(Pos, B.MoveDir, Now);
 
 			if (B.Stuck >= 4)
@@ -738,12 +874,36 @@ namespace BotAI
 	}
 
 	// ===================== SPAWN =====================
-	static void SpawnOne(const Zone& Z, float Now)
+	static std::vector<FVector> GetStartLocations()
 	{
-		if (Chests.size() == 0)
-			return;
+		std::vector<FVector> Result;
+		static auto StartClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerStartWarmup");
+		auto Starts = UGameplayStatics::GetAllActorsOfClass(GetWorld(), StartClass);
 
-		// losowa skrzynka w strefie, nie za blisko graczy
+		for (int i = 0; i < Starts.Num(); ++i)
+		{
+			auto Start = (AActor*)Starts.at(i);
+
+			if (Start)
+				Result.push_back(Start->GetActorLocation());
+		}
+
+		Starts.Free();
+		return Result;
+	}
+
+	static FTransform MakeTransform(const FVector& Location)
+	{
+		FTransform Transform{};
+		Transform.Translation = Location;
+		Transform.Rotation.W = 1;
+		Transform.Scale3D = FVector(1, 1, 1);
+		return Transform;
+	}
+
+	// losowa skrzynka w strefie, nie za blisko graczy
+	static FVector PickDropLocation(const Zone& Z)
+	{
 		FVector Location = Chests[rand() % Chests.size()].Location;
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
 		auto& Players = GameMode->GetAlivePlayers();
@@ -760,8 +920,9 @@ namespace BotAI
 			for (int i = 0; i < Players.Num(); ++i)
 			{
 				auto Player = (AController*)Players.at(i);
+				auto State = Player ? Cast<AFortPlayerStateAthena>(Player->GetPlayerState()) : nullptr;
 
-				if (Player && Player->GetPawn() && Dist2D(Player->GetPawn()->GetActorLocation(), Location) < 3000.f)
+				if (State && !State->IsBot() && Player->GetPawn() && Dist2D(Player->GetPawn()->GetActorLocation(), Location) < 3000.f)
 					bTooClose = true;
 			}
 
@@ -769,22 +930,21 @@ namespace BotAI
 				break;
 		}
 
-		FTransform Transform{};
-		Transform.Translation = Location;
-		Transform.Translation.Z += 200;
-		Transform.Rotation.W = 1;
-		Transform.Scale3D = FVector(1, 1, 1);
+		Location.Z += 200;
+		return Location;
+	}
 
-		auto Controller = Bots::SpawnBot(Transform, nullptr);
+	static void SpawnOne(const FVector& Location, float Now)
+	{
+		auto Controller = Bots::SpawnBot(MakeTransform(Location), nullptr);
 		Spawned++;
 
 		if (!Controller)
 			return;
 
-		GiveWeapon(Controller);
-
 		Bot NewBot;
 		NewBot.Controller.Set(Controller);
+		NewBot.Home = Location;
 		NewBot.LastPos = Location;
 		NewBot.NextThink = Now + 1.f + (rand() % 100) * 0.005f;
 		AllBots.push_back(NewBot);
@@ -792,45 +952,145 @@ namespace BotAI
 		LOG_INFO(LogDev, "[BotAI] bot {}/{}", Spawned, BotCount);
 	}
 
+	// Po autobusie: bot laduje na mapie z pistoletem
+	static void Deploy(Bot& B, AController* Controller, const Zone& Z, float Now)
+	{
+		FVector Location = PickDropLocation(Z);
+		auto Pawn = (AFortPawn*)Controller->GetPawn();
+
+		if (Pawn && !Pawn->IsActorBeingDestroyed())
+		{
+			Pawn->TeleportTo(Location, FRotator{});
+		}
+		else
+		{
+			// gra zabrala mu postac przy wsiadaniu do autobusu - dajemy nowa
+			auto NewPawn = GetWorld()->SpawnActor<AFortPlayerPawnAthena>(PlayerBot::PawnClass, MakeTransform(Location),
+				CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn));
+
+			if (!NewPawn)
+				return;
+
+			Controller->Possess((APawn*)NewPawn);
+
+			auto PlayerState = Cast<AFortPlayerStateAthena>(Controller->GetPlayerState());
+
+			if (PlayerState)
+			{
+				static auto HeroTypeOffset = PlayerState->GetOffset("HeroType");
+				auto HeroType = PlayerState->Get<UObject*>(HeroTypeOffset);
+
+				if (HeroType)
+					ApplyHID((AFortPlayerPawn*)NewPawn, HeroType, true);
+			}
+
+			Pawn = (AFortPawn*)NewPawn;
+		}
+
+		Pawn->SetMaxHealth(100);
+		Pawn->SetHealth(100);
+
+		B.bDeployed = true;
+		B.LastHealth = -1.f;
+		B.LastAttacked = -100.f;
+		B.Target.Set(nullptr);
+		B.Chest.Set(nullptr);
+		B.bHasWander = false;
+		B.bEngaging = false;
+		B.bMoving = false;
+		B.Orient = -1;
+		B.LastPos = Location;
+		B.NextThink = Now + 1.f + (rand() % 100) * 0.005f;
+	}
+
 	static void OnServerTick()
 	{
+		KlomboAI::OnServerTick();
+
 		if (!Enabled)
 			return;
 
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
 
-		if (!GameState || !GameMode || GameState->GetGamePhase() != EAthenaGamePhase::SafeZones)
+		if (!GameState || !GameMode)
 			return;
 
+		auto Phase = GameState->GetGamePhase();
+
+		if (Phase != EAthenaGamePhase::Warmup && Phase != EAthenaGamePhase::SafeZones)
+			return;
+
+		bWarmup = Phase == EAthenaGamePhase::Warmup;
 		float Now = UGameplayStatics::GetTimeSeconds(GetWorld());
 
+		// czekamy az ktos wejdzie na serwer
 		if (PhaseStart < 0.f)
+		{
+			if (!PlayerBot::IsReadyToSpawnBot() || GameMode->GetAlivePlayers().Num() == 0)
+				return;
+
 			PhaseStart = Now;
+		}
 
 		if (Now - PhaseStart < StartDelay)
 			return;
 
-		Zone Z = GetZone();
+		Zone Z = bWarmup ? Zone() : GetZone();
 
-		if (Spawned < BotCount)
+		if (!bWarmup)
 		{
 			ScanChests(Now);
 
-			if (Now >= NextSpawn)
+			if (DeployTime < 0.f)
+				DeployTime = Now;
+		}
+
+		if (Spawned < BotCount && Now >= NextSpawn)
+		{
+			NextSpawn = Now + SpawnInterval;
+
+			if (bWarmup)
 			{
-				NextSpawn = Now + SpawnInterval;
+				static std::vector<FVector> Starts;
 
-				if (FirstSpawn < 0.f)
-					FirstSpawn = Now;
+				if (Starts.size() == 0)
+					Starts = GetStartLocations();
 
-				SpawnOne(Z, Now);
+				if (Starts.size() > 0)
+				{
+					FVector Location = Starts[rand() % Starts.size()];
+					Location.X += (rand() % 601) - 300;
+					Location.Y += (rand() % 601) - 300;
+					Location.Z += 100;
+					SpawnOne(Location, Now);
+				}
+			}
+			else if (Chests.size() > 0)
+			{
+				// autobus juz polecial - brakujace boty od razu na mape
+				SpawnOne(PickDropLocation(Z), Now);
 			}
 		}
-		else
+
+		if (Now >= NextDiag)
 		{
-			ScanChests(Now);
+			NextDiag = Now + 10.f;
+			int Alive = 0, Fighting = 0;
+
+			for (auto& B : AllBots)
+			{
+				if (B.Controller.Get())
+					Alive++;
+
+				if (B.bEngaging)
+					Fighting++;
+			}
+
+			LOG_INFO(LogDev, "[BotAI] zyje {}, walczy {}", Alive, Fighting);
 		}
+
+		int Deploys = 0;
 
 		for (size_t i = 0; i < AllBots.size(); ++i)
 		{
@@ -840,18 +1100,43 @@ namespace BotAI
 			if (!Controller)
 				continue;
 
+			if (!bWarmup && !B.bDeployed)
+			{
+				// po kilku na klatke, zeby nie przycielo
+				if (Chests.size() > 0 && Deploys < 3)
+				{
+					Deploys++;
+					Deploy(B, Controller, Z, Now);
+				}
+
+				continue;
+			}
+
 			auto Pawn = (AFortPawn*)Controller->GetPawn();
 
 			if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f)
 			{
-				B.Controller.Set(nullptr);
+				// martwy po zrzucie = koniec; na wyspie czeka na zrzut
+				if (B.bDeployed)
+					B.Controller.Set(nullptr);
+
+				B.bEngaging = false;
 				continue;
 			}
 
 			if (Now >= B.NextThink)
 			{
 				B.NextThink = Now + 0.3f + (rand() % 10) * 0.01f;
+				HoldPistol(Controller, Pawn);
 				Think(B, Controller, Pawn, Z, Now);
+
+				int Orient = B.bMoving && !B.bEngaging ? 1 : 0;
+
+				if (Orient != B.Orient)
+				{
+					B.Orient = Orient;
+					SetOrient(Pawn, Orient == 1);
+				}
 			}
 
 			auto Target = (AFortPawn*)B.Target.Get();
@@ -871,7 +1156,7 @@ namespace BotAI
 			}
 			else if (B.bMoving)
 			{
-				Face(Controller, Pawn, B.MoveDir);
+				SetAim(Controller, B.MoveDir);
 				AddMovementInput(Pawn, B.MoveDir);
 			}
 		}
