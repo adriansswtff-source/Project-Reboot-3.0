@@ -1,7 +1,5 @@
 #pragma once
 
-#include "klombo3.h"
-
 namespace KlomboAI
 {
 	inline std::string Lower(std::string s)
@@ -145,7 +143,7 @@ namespace KlomboAI
 		LOG_INFO(LogDev, "[Klombo] Nie moge odtworzyc: {}", Name);
 	}
 
-	inline std::vector<AActor*> Spat;
+	inline std::vector<AActor*> Spat; // tego Klombo nie zjada z powrotem
 
 	inline void SpitItem(Brain& b, const std::vector<std::string>& Names, int Ammo, float Angle)
 	{
@@ -280,7 +278,6 @@ namespace KlomboAI
 	{
 		if (!b.Pawn || b.Pawn->IsActorBeingDestroyed()) return;
 		EnsureController(b);
-		TickGameAI(b, dt);
 
 		if (!b.damageSet)
 		{
@@ -369,8 +366,7 @@ namespace KlomboAI
 			b.damageTaken = 0.f;
 			LOG_INFO(LogDev, "[Klombo] Dostal jagode - juz sie nie zlosci");
 		}
-		if ((b.state == State::Walk || b.state == State::Rest || calmDown) && Nearest && b.backTimer <= 0.f
-			&& (!UseGameAI || Best <= HeadForward + HeadSide))
+		if ((b.state == State::Walk || b.state == State::Rest || calmDown) && Nearest && b.backTimer <= 0.f)
 		{
 			b.berry = Nearest;
 			b.seekTimer = 0.f;
@@ -388,16 +384,16 @@ namespace KlomboAI
 		if (b.backTimer > 0.f)
 		{
 			b.backTimer -= dt;
-			Face(b.Pawn, b.backDir);
-			Steer(b, b.backDir, b.state == State::Chase ? ChaseScale : WalkScale, dt);
+			FaceDirection(b.Pawn, b.backDir);
+			MoveDir(b, b.backDir, b.state == State::Chase ? ChaseScale : WalkScale, dt);
 		}
 		else switch (b.state)
 		{
 		case State::Walk:
 		{
 			b.timer += dt;
-			Face(b.Pawn, b.dir);
-			Steer(b, b.dir, WalkScale, dt);
+			FaceDirection(b.Pawn, b.dir);
+			MoveDir(b, b.dir, WalkScale, dt);
 
 			if (b.timer >= WalkSec)
 			{
@@ -430,7 +426,7 @@ namespace KlomboAI
 			{
 				b.pullStart = bp;
 				SetState(b, State::Pull);
-				Face(b.Pawn, Dir2D(pos, bp));
+				FaceDirection(b.Pawn, Dir2D(pos, bp));
 				EnablePullReplication(b.berry);
 				b.groundZ = (float)bp.Z;
 				PlayNamed(b, VacuumAnim);
@@ -447,9 +443,9 @@ namespace KlomboAI
 			}
 
 			FVector dir = Dir2D(pos, bp);
-			Face(b.Pawn, dir);
+			FaceDirection(b.Pawn, dir);
 			if (b.seekTimer >= LuredSec)
-				Steer(b, dir, SeekScale, dt);
+				MoveDir(b, dir, SeekScale, dt);
 			break;
 		}
 
@@ -535,7 +531,7 @@ namespace KlomboAI
 				break;
 			}
 
-			Face(b.Pawn, dir);
+			FaceDirection(b.Pawn, dir);
 
 			if (b.pauseTimer > 0.f)
 			{
@@ -543,7 +539,7 @@ namespace KlomboAI
 			}
 			else if (d > AttackRange)
 			{
-				Steer(b, dir, ChaseScale, dt);
+				MoveDir(b, dir, ChaseScale, dt);
 			}
 			else if (b.attackCd <= 0.f)
 			{
@@ -574,9 +570,9 @@ namespace KlomboAI
 			else if (b.chewStep == 3 && b.timer >= SpitAt)
 			{
 				float ang = RandRange(0.f, 6.2831853f);
-				SpitItem(b, { "WID_WestSausage_Parallel_L_M" }, 20, ang);
+				SpitItem(b, { "WID_WestSausage_Parallel_L_M" }, 20, ang); // rekawice Spider-Mana
 				SpitItem(b, { "WID_Assault_RedDotAR_Athena_UR_TheFoundation",
-				              "WID_Kcckevd_RedDotAR_Athena_UR_TheFoundation" }, 35, ang + 1.2f);
+				              "WID_Kcckevd_RedDotAR_Athena_UR_TheFoundation" }, 35, ang + 1.2f); // karabin Fundamenta
 				b.chewStep = 4;
 			}
 			if (b.timer >= ChewSec) StartWalk(b);
@@ -687,7 +683,4 @@ namespace KlomboAI
 		Last = Now;
 
 		if (dt <= 0.f || dt > 1.f) return;
-		Tick(dt);
-	}
-}
-// KONIEC PLIKU klombo2.h
+		Ti
