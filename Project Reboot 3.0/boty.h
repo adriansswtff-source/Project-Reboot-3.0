@@ -1,6 +1,6 @@
 #pragma once
 
-// Boty do meczu: strzelaja do siebie i do graczy, lootuja skrzynki, uciekaja przed burza.
+// Boty do meczu
 
 #include <vector>
 #include <string>
@@ -302,10 +302,10 @@ namespace BotAI
 				break;
 		}
 
-		// nie ma takiego na tym sezonie - bierzemy dowolny pistolet, a jak nie to karabin
+		// dowolny pistolet lub karabin
 		if (!Pistol)
 		{
-			auto All = GetAllObjectsOfClass<UFortItemDefinition>(RangedClass);
+			auto All = GetAllObjectsOfClass<UObject>(RangedClass);
 
 			for (auto Item : All)
 			{
@@ -313,7 +313,7 @@ namespace BotAI
 
 				if (Name.find("WID_Pistol") == 0 && Name.find("Athena") != std::string::npos)
 				{
-					Pistol = Item;
+					Pistol = (UFortItemDefinition*)Item;
 					break;
 				}
 			}
@@ -321,7 +321,7 @@ namespace BotAI
 			for (auto Item : All)
 			{
 				if (!Pistol && Item->GetName().find("WID_Assault") == 0)
-					Pistol = Item;
+					Pistol = (UFortItemDefinition*)Item;
 			}
 		}
 
