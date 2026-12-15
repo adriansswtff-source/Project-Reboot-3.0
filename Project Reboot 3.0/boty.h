@@ -22,6 +22,7 @@ namespace BotAI
 {
 	static const bool  Enabled = true;
 	static const int   BotCount = 99;
+	static const float GlideSpeed = 3000.f;    // predkosc lotu do skrzynki
 	static const float StartDelay = 10.f;
 	static const float SpawnInterval = 0.25f;
 	static const float PeaceTime = 8.f;
@@ -72,6 +73,12 @@ namespace BotAI
 		float LastHealth = -1.f;
 		int Orient = -1;
 		bool bDeployed = false;
+		bool bJumped = false;
+		bool bHasGlide = false;
+		float JumpAt = -1.f;
+		float LastGlide = 0.f;
+		FVector GlideTarget;
+		UObject* GlideChest = nullptr;
 		FVector Home;
 		bool bMissedFirst = false;
 		bool bMoving = false;
@@ -688,7 +695,7 @@ namespace BotAI
 		B.LastHealth = Health;
 
 		bool bAttacked = Now - B.LastAttacked < AttackMemory;
-		bool bPeace = !bAttacked && (bWarmup || Now - DeployTime < PeaceTime);
+		bool bPeace = !bAttacked && (bWarmup || DeployTime < 0.f || Now - DeployTime < PeaceTime);
 
 		auto Target = (AFortPawn*)B.Target.Get();
 
@@ -920,54 +927,7 @@ namespace BotAI
 		LOG_INFO(LogDev, "[BotAI] bot {}/{}", Spawned, BotCount);
 	}
 
-	static void Deploy(Bot& B, AController* Controller, const Zone& Z, float Now)
-	{
-		FVector Location = PickDropLocation(Z);
-		auto Pawn = (AFortPawn*)Controller->GetPawn();
-
-		if (Pawn && !Pawn->IsActorBeingDestroyed())
-		{
-			Pawn->TeleportTo(Location, FRotator{});
-		}
-		else
-		{
-			auto NewPawn = GetWorld()->SpawnActor<AFortPlayerPawnAthena>(PlayerBot::PawnClass, MakeTransform(Location),
-				CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn));
-
-			if (!NewPawn)
-				return;
-
-			Controller->Possess((APawn*)NewPawn);
-
-			auto PlayerState = Cast<AFortPlayerStateAthena>(Controller->GetPlayerState());
-
-			if (PlayerState)
-			{
-				static auto HeroTypeOffset = PlayerState->GetOffset("HeroType");
-				auto HeroType = PlayerState->Get<UObject*>(HeroTypeOffset);
-
-				if (HeroType)
-					ApplyHID((AFortPlayerPawn*)NewPawn, HeroType, true);
-			}
-
-			Pawn = (AFortPawn*)NewPawn;
-		}
-
-		Pawn->SetMaxHealth(100);
-		Pawn->SetHealth(100);
-
-		B.bDeployed = true;
-		B.LastHealth = -1.f;
-		B.LastAttacked = -100.f;
-		B.Target.Set(nullptr);
-		B.Chest.Set(nullptr);
-		B.bHasWander = false;
-		B.bEngaging = false;
-		B.bMoving = false;
-		B.Orient = -1;
-		B.LastPos = Location;
-		B.NextThink = Now + 1.f + (rand() % 100) * 0.005f;
-	}
+#include "botlot.h"
 
 	static void OnServerTick()
 	{
@@ -1037,7 +997,12 @@ namespace BotAI
 			}
 			else if (Chests.size() > 0)
 			{
-				SpawnOne(PickDropLocation(Z), Now);
+				FVector Start;
+
+				if (!GetBus(Start))
+					Start = PickDropLocation(Z);
+
+				SpawnOne(Start, Now);
 			}
 		}
 
@@ -1058,8 +1023,6 @@ namespace BotAI
 			LOG_INFO(LogDev, "[BotAI] zyje {}, walczy {}", Alive, Fighting);
 		}
 
-		int Deploys = 0;
-
 		for (size_t i = 0; i < AllBots.size(); ++i)
 		{
 			auto& B = AllBots[i];
@@ -1068,16 +1031,10 @@ namespace BotAI
 			if (!Controller)
 				continue;
 
-			if (Phase != EAthenaGamePhase::SafeZones && !bWarmup)
-				continue;
-
 			if (!bWarmup && !B.bDeployed)
 			{
-				if (Chests.size() > 0 && Deploys < 3)
-				{
-					Deploys++;
-					Deploy(B, Controller, Z, Now);
-				}
+				if (Chests.size() > 0)
+					Ride(B, Controller, Z, Now, Phase == EAthenaGamePhase::SafeZones);
 
 				continue;
 			}
