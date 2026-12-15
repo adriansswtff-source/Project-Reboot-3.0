@@ -1,7 +1,5 @@
 #pragma once
 
-// Boty do meczu
-
 #include <vector>
 #include <string>
 #include <cmath>
@@ -22,22 +20,20 @@
 
 namespace BotAI
 {
-	// ===================== USTAWIENIA =====================
 	static const bool  Enabled = true;
-	static const int   BotCount = 99;          // na test ustaw np. 10
-	static const float StartDelay = 10.f;      // ile sekund po wejsciu pierwszego gracza boty pojawiaja sie na wyspie
-	static const float SpawnInterval = 0.25f;  // co ile sekund pojawia sie kolejny bot
-	static const float PeaceTime = 8.f;        // tyle sekund po zrzucie na mape nikt nie atakuje pierwszy
-	static const float Damage = 10.f;          // obrazenia jednego trafienia
-	static const float FireInterval = 0.6f;    // przerwa miedzy strzalami
-	static const float SightRange = 7000.f;    // jak daleko widza przed soba
-	static const float HearRange = 1500.f;     // tak blisko zauwaza kogos nawet za plecami
-	static const float AttackMemory = 4.f;     // ile sekund pamietaja ze ktos ich atakuje
-	static const int   FullInventory = 5;      // tyle przedmiotow = pelny ekwipunek
-	static const bool  SpawnOnIsland = false;  // false = boty pojawiaja sie dopiero po starcie busa (bezpieczniej, true moze zawieszac gre)
-	static const bool  ShowShooting = true;    // animacja strzalu (false jesli cos sie psuje)
+	static const int   BotCount = 99;
+	static const float StartDelay = 10.f;
+	static const float SpawnInterval = 0.25f;
+	static const float PeaceTime = 8.f;
+	static const float Damage = 10.f;
+	static const float FireInterval = 0.6f;
+	static const float SightRange = 7000.f;
+	static const float HearRange = 1500.f;
+	static const float AttackMemory = 4.f;
+	static const int   FullInventory = 5;
+	static const bool  SpawnOnIsland = false;
+	static const bool  ShowShooting = true;
 
-	// ===================== BEZPIECZNE WSKAZNIKI =====================
 	struct Ref
 	{
 		UObject* Obj = nullptr;
@@ -116,7 +112,6 @@ namespace BotAI
 	static float NextSpawn = 0.f;
 	static int Spawned = 0;
 
-	// ===================== MATEMATYKA =====================
 	static float Dist2D(const FVector& A, const FVector& B)
 	{
 		float X = (float)(A.X - B.X);
@@ -157,7 +152,6 @@ namespace BotAI
 		return Result;
 	}
 
-	// ===================== FUNKCJE SILNIKA =====================
 	static void AddMovementInput(APawn* Pawn, const FVector& Dir)
 	{
 		static auto Fn = FindObject<UFunction>(L"/Script/Engine.Pawn.AddMovementInput");
@@ -187,7 +181,6 @@ namespace BotAI
 		Controller->Get<FRotator>(ControlRotationOffset) = Rot;
 	}
 
-	// true = bot obraca sie tam gdzie idzie, false = my go obracamy (celowanie)
 	static void SetOrient(APawn* Pawn, bool bToMovement)
 	{
 		static auto CharacterMovementOffset = Pawn->GetOffset("CharacterMovement");
@@ -221,7 +214,6 @@ namespace BotAI
 		Pawn->ProcessEvent(JumpFn);
 	}
 
-	// Widzi tylko jesli nic nie zaslania
 	static bool CanSee(AController* Controller, APawn* Pawn, AActor* Other)
 	{
 		static auto Fn = FindObject<UFunction>(L"/Script/Engine.Controller.LineOfSightTo");
@@ -242,7 +234,6 @@ namespace BotAI
 		return Pawn && !Pawn->IsActorBeingDestroyed() && Pawn->GetHealth() > 0.f && !Pawn->IsDBNO();
 	}
 
-	// ===================== EKWIPUNEK =====================
 	static AFortInventory* GetInventory(AController* Controller)
 	{
 		auto PlayerController = Cast<AFortPlayerController>(Controller);
@@ -275,7 +266,6 @@ namespace BotAI
 		return Count;
 	}
 
-	// Zwykly pistolet
 	static UFortItemDefinition* GetPistol()
 	{
 		static UFortItemDefinition* Pistol = nullptr;
@@ -303,7 +293,6 @@ namespace BotAI
 				break;
 		}
 
-		// dowolny pistolet lub karabin
 		if (!Pistol)
 		{
 			auto All = GetAllObjectsOfClass<UObject>(RangedClass);
@@ -338,7 +327,6 @@ namespace BotAI
 		return Pistol;
 	}
 
-	// Daje pistolet i bierze go do reki
 	static void HoldPistol(AController* Controller, AFortPawn* Pawn)
 	{
 		auto PlayerController = Cast<AFortPlayerController>(Controller);
@@ -369,7 +357,6 @@ namespace BotAI
 			AFortPlayerController::ServerExecuteInventoryItemHook(PlayerController, Guid);
 	}
 
-	// Zbiera to co wypadlo ze skrzynki
 	static void CollectLoot(AController* Controller, const FVector& Where)
 	{
 		auto Inventory = GetInventory(Controller);
@@ -402,7 +389,6 @@ namespace BotAI
 		Inventory->Update();
 	}
 
-	// ===================== SKRZYNKI I PRZESZKODY =====================
 	static void ScanChests(float Now)
 	{
 		if (Now < NextChestScan)
@@ -455,7 +441,6 @@ namespace BotAI
 		Actors.Free();
 	}
 
-	// Niszczy to co stoi przed botem (bez podlog, schodow i dachow)
 	static void BreakObstacle(const FVector& Pos, const FVector& Dir, float Now)
 	{
 		ScanWalls(Now);
@@ -498,7 +483,6 @@ namespace BotAI
 		{
 			float Distance = Dist2D(Pos, Chest.Location);
 
-			// skrzynka w burzy = nie idziemy po nia
 			if (Distance >= BestDistance || !InZone(Z, Chest.Location, 0.95f) || std::fabs((float)(Chest.Location.Z - Pos.Z)) > 1500.f)
 				continue;
 
@@ -525,7 +509,6 @@ namespace BotAI
 		return Best;
 	}
 
-	// ===================== WALKA =====================
 	static AFortPawn* FindTarget(AController* Controller, APawn* Pawn, bool bAllAround)
 	{
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
@@ -580,7 +563,6 @@ namespace BotAI
 			Candidates.push_back({ Distance, OtherPawn });
 		}
 
-		// sprawdzamy maksymalnie 5 najblizszych
 		for (int Checks = 0; Checks < 5 && Candidates.size() > 0; ++Checks)
 		{
 			size_t Best = 0;
@@ -642,7 +624,6 @@ namespace BotAI
 
 		if (Health - Left > 0.f || bWarmup)
 		{
-			// na wyspie startowej nie zabijaja
 			Victim->SetHealth(Health - Left > 1.f ? Health - Left : 1.f);
 			return;
 		}
@@ -661,13 +642,11 @@ namespace BotAI
 		B.NextShot = Now + FireInterval + (rand() % 20) * 0.01f;
 		PlayShot(Pawn);
 
-		// pierwszy strzal zawsze pudluje, kazdy nastepny trafia
 		if (!B.bMissedFirst)
 			B.bMissedFirst = true;
 		else
 			Hurt(Target, Controller, Pawn);
 
-		// trafiony (albo ostrzelany) bot wie ze jest atakowany
 		for (auto& Other : AllBots)
 		{
 			auto OtherController = (AController*)Other.Controller.Get();
@@ -682,13 +661,11 @@ namespace BotAI
 		}
 	}
 
-	// ===================== MYSLENIE =====================
 	static void Think(Bot& B, AController* Controller, AFortPawn* Pawn, const Zone& Z, float Now)
 	{
 		FVector Pos = Pawn->GetActorLocation();
 		bool bOutside = !InZone(Z, Pos, 0.97f);
 
-		// ktos zabral nam zycie?
 		float Health = Pawn->GetHealth() + Pawn->GetShield();
 
 		if (B.LastHealth >= 0.f && Health < B.LastHealth - 0.5f)
@@ -711,10 +688,8 @@ namespace BotAI
 		B.LastHealth = Health;
 
 		bool bAttacked = Now - B.LastAttacked < AttackMemory;
-		// na wyspie i tuz po zrzucie nie atakuja pierwsi, ale oddaja
 		bool bPeace = !bAttacked && (bWarmup || Now - DeployTime < PeaceTime);
 
-		// 1. cel
 		auto Target = (AFortPawn*)B.Target.Get();
 
 		if (Target && (!IsAlive(Target) || Dist2D(Pos, Target->GetActorLocation()) > SightRange || !CanSee(Controller, Pawn, Target)))
@@ -738,7 +713,6 @@ namespace BotAI
 			B.Target.Set(nullptr);
 		}
 
-		// uciekamy z burzy, chyba ze ktos nas atakuje
 		B.bEngaging = Target && (bAttacked || !bOutside);
 
 		if (B.bEngaging)
@@ -749,7 +723,6 @@ namespace BotAI
 
 		if (bAttacked)
 		{
-			// atakowany, ale napastnik zniknal - czekamy i sie rozgladamy
 			auto LastTarget = (AActor*)B.Target.Get();
 
 			if (LastTarget)
@@ -759,7 +732,6 @@ namespace BotAI
 			return;
 		}
 
-		// 2. dokad isc
 		FVector Goal;
 
 		if (bOutside)
@@ -798,7 +770,6 @@ namespace BotAI
 					return;
 				}
 
-				// za dlugo idzie = nie da sie dojsc
 				if (Now - B.ChestSince > 40.f)
 				{
 					B.BadChests.push_back(Chest);
@@ -807,7 +778,6 @@ namespace BotAI
 			}
 			else if (bWarmup)
 			{
-				// spacer po wyspie
 				if (!B.bHasWander || Dist2D(Pos, B.WanderPoint) < 200.f)
 				{
 					B.WanderPoint = B.Home;
@@ -837,7 +807,6 @@ namespace BotAI
 		B.bMoving = true;
 		B.MoveDir = Dir2D(Pos, Goal);
 
-		// 3. utknal? skacze, niszczy, obchodzi bokiem
 		if (Now >= B.NextStuckCheck)
 		{
 			B.NextStuckCheck = Now + 1.f;
@@ -874,7 +843,6 @@ namespace BotAI
 			B.MoveDir = FVector(-B.MoveDir.Y * B.SideSign, B.MoveDir.X * B.SideSign, 0);
 	}
 
-	// ===================== SPAWN =====================
 	static std::vector<FVector> GetStartLocations()
 	{
 		std::vector<FVector> Result;
@@ -902,7 +870,6 @@ namespace BotAI
 		return Transform;
 	}
 
-	// losowa skrzynka w strefie, nie za blisko graczy
 	static FVector PickDropLocation(const Zone& Z)
 	{
 		FVector Location = Chests[rand() % Chests.size()].Location;
@@ -953,7 +920,6 @@ namespace BotAI
 		LOG_INFO(LogDev, "[BotAI] bot {}/{}", Spawned, BotCount);
 	}
 
-	// Po autobusie: bot laduje na mapie z pistoletem
 	static void Deploy(Bot& B, AController* Controller, const Zone& Z, float Now)
 	{
 		FVector Location = PickDropLocation(Z);
@@ -965,7 +931,6 @@ namespace BotAI
 		}
 		else
 		{
-			// gra zabrala mu postac przy wsiadaniu do autobusu - dajemy nowa
 			auto NewPawn = GetWorld()->SpawnActor<AFortPlayerPawnAthena>(PlayerBot::PawnClass, MakeTransform(Location),
 				CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn));
 
@@ -1028,7 +993,6 @@ namespace BotAI
 		bWarmup = Phase == EAthenaGamePhase::Warmup;
 		float Now = UGameplayStatics::GetTimeSeconds(GetWorld());
 
-		// czekamy az ktos wejdzie na serwer
 		if (PhaseStart < 0.f)
 		{
 			if (!PlayerBot::IsReadyToSpawnBot() || GameMode->GetAlivePlayers().Num() == 0)
@@ -1073,7 +1037,6 @@ namespace BotAI
 			}
 			else if (Chests.size() > 0)
 			{
-				// autobus juz polecial - brakujace boty od razu na mape
 				SpawnOne(PickDropLocation(Z), Now);
 			}
 		}
@@ -1110,7 +1073,6 @@ namespace BotAI
 
 			if (!bWarmup && !B.bDeployed)
 			{
-				// po kilku na klatke, zeby nie przycielo
 				if (Chests.size() > 0 && Deploys < 3)
 				{
 					Deploys++;
@@ -1124,7 +1086,6 @@ namespace BotAI
 
 			if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f)
 			{
-				// martwy po zrzucie = koniec; na wyspie czeka na zrzut
 				if (B.bDeployed)
 					B.Controller.Set(nullptr);
 
@@ -1151,4 +1112,23 @@ namespace BotAI
 
 			if (B.bEngaging && Target && IsAlive(Target) && IsAlive(Pawn))
 			{
-				Face(Controller, Pawn, Dir2D(Pawn->GetActorLocation(), Target->GetAct
+				Face(Controller, Pawn, Dir2D(Pawn->GetActorLocation(), Target->GetActorLocation()));
+
+				if (Now >= B.NextShot)
+				{
+					if (CanSee(Controller, Pawn, Target))
+						Shoot(B, Controller, Pawn, Target, Now);
+					else
+						B.bEngaging = false;
+				}
+			}
+			else if (B.bMoving)
+			{
+				SetAim(Controller, B.MoveDir);
+				AddMovementInput(Pawn, B.MoveDir);
+			}
+		}
+	}
+}
+
+// KONIEC PLIKU boty.h
