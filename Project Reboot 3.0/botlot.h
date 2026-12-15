@@ -1,4 +1,81 @@
 // wstawiany do namespace BotAI przez boty.h
+	static std::vector<FVector> GetStartLocations()
+	{
+		std::vector<FVector> Result;
+		static auto StartClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerStartWarmup");
+		auto Starts = UGameplayStatics::GetAllActorsOfClass(GetWorld(), StartClass);
+
+		for (int i = 0; i < Starts.Num(); ++i)
+		{
+			auto Start = (AActor*)Starts.at(i);
+
+			if (Start)
+				Result.push_back(Start->GetActorLocation());
+		}
+
+		Starts.Free();
+		return Result;
+	}
+
+	static FTransform MakeTransform(const FVector& Location)
+	{
+		FTransform Transform{};
+		Transform.Translation = Location;
+		Transform.Rotation.W = 1;
+		Transform.Scale3D = FVector(1, 1, 1);
+		return Transform;
+	}
+
+	static FVector PickDropLocation(const Zone& Z)
+	{
+		FVector Location = Chests[rand() % Chests.size()].Location;
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto& Players = GameMode->GetAlivePlayers();
+
+		for (int Try = 0; Try < 20; ++Try)
+		{
+			Location = Chests[rand() % Chests.size()].Location;
+
+			if (!InZone(Z, Location, 0.9f))
+				continue;
+
+			bool bTooClose = false;
+
+			for (int i = 0; i < Players.Num(); ++i)
+			{
+				auto Player = (AController*)Players.at(i);
+				auto State = Player ? Cast<AFortPlayerStateAthena>(Player->GetPlayerState()) : nullptr;
+
+				if (State && !State->IsBot() && Player->GetPawn() && Dist2D(Player->GetPawn()->GetActorLocation(), Location) < 3000.f)
+					bTooClose = true;
+			}
+
+			if (!bTooClose)
+				break;
+		}
+
+		Location.Z += 200;
+		return Location;
+	}
+
+	static void SpawnOne(const FVector& Location, float Now)
+	{
+		auto Controller = Bots::SpawnBot(MakeTransform(Location), nullptr);
+		Spawned++;
+
+		if (!Controller)
+			return;
+
+		Bot NewBot;
+		NewBot.Controller.Set(Controller);
+		NewBot.Home = Location;
+		NewBot.LastPos = Location;
+		NewBot.NextThink = Now + 1.f + (rand() % 100) * 0.005f;
+		AllBots.push_back(NewBot);
+
+		LOG_INFO(LogDev, "[BotAI] bot {}/{}", Spawned, BotCount);
+	}
+
 	static void Deploy(Bot& B, AController* Controller, const Zone& Z, float Now)
 	{
 		FVector Location = PickDropLocation(Z);
