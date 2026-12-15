@@ -36,6 +36,7 @@
 		Pawn->SetHealth(100);
 
 		B.bDeployed = true;
+		B.LandedAt = Now;
 		B.LastHealth = -1.f;
 		B.LastAttacked = -100.f;
 		B.Target.Set(nullptr);
@@ -112,6 +113,38 @@
 		return Best;
 	}
 
+	// brak obrazen w locie i krotko po ladowaniu (upadek nie zabija)
+	static void SetGod(AFortPawn* Pawn, bool bGod)
+	{
+		static auto Offset = Pawn->GetOffset("bCanBeDamaged", false);
+
+		if (Offset == -1)
+			return;
+
+		static auto Mask = GetFieldMask(Pawn->GetProperty("bCanBeDamaged"));
+		Pawn->SetBitfieldValue(Offset, Mask, !bGod);
+	}
+
+	static void Protect(Bot& B, AFortPawn* Pawn, float Now)
+	{
+		bool bGod = !B.bDeployed || Now - B.LandedAt < 4.f;
+
+		if (!bGod && !B.bWasGod)
+			return;
+
+		B.bWasGod = bGod;
+		SetGod(Pawn, bGod);
+
+		if (bGod && Pawn->GetHealth() < 100.f)
+			Pawn->SetHealth(100);
+	}
+
+	static void Died(Bot& B, AFortPawn* Pawn, float Now)
+	{
+		LOG_INFO(LogDev, "[BotAI] bot zginal: po ladowaniu {}s, lecial={}, Z={}", Now - B.LandedAt, B.bJumped, Pawn ? (float)Pawn->GetActorLocation().Z : 0.f);
+		B.Controller.Set(nullptr);
+	}
+
 	static void Land(Bot& B, AFortPawn* Pawn, const FVector& Location, float Now)
 	{
 		Pawn->SetMaxHealth(100);
@@ -119,6 +152,7 @@
 		ZeroVelocity(Pawn);
 
 		B.bDeployed = true;
+		B.LandedAt = Now;
 		B.LastHealth = -1.f;
 		B.LastAttacked = -100.f;
 		B.Target.Set(nullptr);
@@ -142,6 +176,8 @@
 			Deploy(B, Controller, Z, Now);
 			return;
 		}
+
+		Protect(B, Pawn, Now);
 
 		FVector Bus;
 		bool bHaveBus = GetBus(Bus);
