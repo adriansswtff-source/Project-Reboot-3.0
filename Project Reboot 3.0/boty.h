@@ -74,6 +74,8 @@ namespace BotAI
 		int Orient = -1;
 		bool bDeployed = false;
 		bool bJumped = false;
+		float LandedAt = -100.f;
+		bool bWasGod = false;
 		bool bHasGlide = false;
 		float JumpAt = -1.f;
 		float LastGlide = 0.f;
@@ -1044,11 +1046,13 @@ namespace BotAI
 			if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f)
 			{
 				if (B.bDeployed)
-					B.Controller.Set(nullptr);
+					Died(B, Pawn, Now);
 
 				B.bEngaging = false;
 				continue;
 			}
+
+			Protect(B, Pawn, Now);
 
 			if (Now >= B.NextThink)
 			{
@@ -1082,10 +1086,4 @@ namespace BotAI
 			else if (B.bMoving)
 			{
 				SetAim(Controller, B.MoveDir);
-				AddMovementInput(Pawn, B.MoveDir);
-			}
-		}
-	}
-}
-
-// KONIEC PLIKU boty.h
+				Ad
