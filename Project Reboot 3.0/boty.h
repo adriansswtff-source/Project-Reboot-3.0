@@ -34,6 +34,7 @@ namespace BotAI
 	static const float HearRange = 1500.f;     // tak blisko zauwaza kogos nawet za plecami
 	static const float AttackMemory = 4.f;     // ile sekund pamietaja ze ktos ich atakuje
 	static const int   FullInventory = 5;      // tyle przedmiotow = pelny ekwipunek
+	static const bool  SpawnOnIsland = false;  // false = boty pojawiaja sie dopiero po starcie busa (bezpieczniej, true moze zawieszac gre)
 	static const bool  ShowShooting = true;    // animacja strzalu (false jesli cos sie psuje)
 
 	// ===================== BEZPIECZNE WSKAZNIKI =====================
@@ -1018,7 +1019,10 @@ namespace BotAI
 
 		auto Phase = GameState->GetGamePhase();
 
-		if (Phase != EAthenaGamePhase::Warmup && Phase != EAthenaGamePhase::SafeZones)
+		if (Phase != EAthenaGamePhase::Warmup && Phase != EAthenaGamePhase::Aircraft && Phase != EAthenaGamePhase::SafeZones)
+			return;
+
+		if (Phase == EAthenaGamePhase::Warmup && !SpawnOnIsland && AllBots.size() == 0)
 			return;
 
 		bWarmup = Phase == EAthenaGamePhase::Warmup;
@@ -1039,9 +1043,10 @@ namespace BotAI
 		Zone Z = bWarmup ? Zone() : GetZone();
 
 		if (!bWarmup)
-		{
 			ScanChests(Now);
 
+		if (Phase == EAthenaGamePhase::SafeZones)
+		{
 			if (DeployTime < 0.f)
 				DeployTime = Now;
 		}
@@ -1100,6 +1105,9 @@ namespace BotAI
 			if (!Controller)
 				continue;
 
+			if (Phase != EAthenaGamePhase::SafeZones && !bWarmup)
+				continue;
+
 			if (!bWarmup && !B.bDeployed)
 			{
 				// po kilku na klatke, zeby nie przycielo
@@ -1143,24 +1151,4 @@ namespace BotAI
 
 			if (B.bEngaging && Target && IsAlive(Target) && IsAlive(Pawn))
 			{
-				Face(Controller, Pawn, Dir2D(Pawn->GetActorLocation(), Target->GetActorLocation()));
-
-				if (Now >= B.NextShot)
-				{
-					// strzela tylko jesli dalej widzi (nie przez sciane)
-					if (CanSee(Controller, Pawn, Target))
-						Shoot(B, Controller, Pawn, Target, Now);
-					else
-						B.bEngaging = false;
-				}
-			}
-			else if (B.bMoving)
-			{
-				SetAim(Controller, B.MoveDir);
-				AddMovementInput(Pawn, B.MoveDir);
-			}
-		}
-	}
-}
-
-// KONIEC PLIKU boty.h
+				Face(Controller, Pawn, Dir2D(Pawn->GetActorLocation(), Target->GetAct
