@@ -22,6 +22,7 @@ namespace BotAI
 {
 	static const bool  Enabled = true;
 	static const int   BotCount = 99;
+	static const bool  RandomSpawn = true;     // true = boty od razu w losowych miejscach mapy, false = jada busem i skacza
 	static const float GlideSpeed = 3000.f;    // predkosc lotu do skrzynki
 	static const float StartDelay = 10.f;
 	static const float SpawnInterval = 0.25f;
@@ -924,7 +925,7 @@ namespace BotAI
 			{
 				FVector Start;
 
-				if (!GetBus(Start))
+				if (RandomSpawn || !GetBus(Start))
 					Start = PickDropLocation(Z);
 
 				SpawnOne(Start, Now);
@@ -1006,13 +1007,4 @@ namespace BotAI
 						B.bEngaging = false;
 				}
 			}
-			else if (B.bMoving)
-			{
-				SetAim(Controller, B.MoveDir);
-				AddMovementInput(Pawn, B.MoveDir);
-			}
-		}
-	}
-}
-
-// KONIEC PLIKU boty.h
+			
