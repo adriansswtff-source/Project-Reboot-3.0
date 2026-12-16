@@ -256,6 +256,12 @@
 
 		Protect(B, Pawn, Now);
 
+		if (RandomSpawn)
+		{
+			Land(B, Pawn, Pawn->GetActorLocation(), Now);
+			return;
+		}
+
 		FVector Bus;
 		bool bHaveBus = GetBus(Bus);
 
@@ -318,8 +324,4 @@
 		}
 
 		FVector Next(Pos.X + dx / Dist * Step, Pos.Y + dy / Dist * Step, Pos.Z + dz / Dist * Step);
-		Pawn->TeleportTo(Next, FRotator{});
-		ZeroVelocity(Pawn);
-		Face(Controller, Pawn, Dir2D(Pos, B.GlideTarget));
-	}
-
+		Pawn->TeleportTo(Next, FRot
