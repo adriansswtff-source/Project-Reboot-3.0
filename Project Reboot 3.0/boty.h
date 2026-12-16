@@ -20,991 +20,1000 @@
 
 namespace BotAI
 {
-	static const bool  Enabled = true;
-	static const int   BotCount = 99;
-	static const bool  RandomSpawn = true;     // true = boty od razu w losowych miejscach mapy, false = jada busem i skacza
-	static const float GlideSpeed = 3000.f;    // predkosc lotu do skrzynki
-	static const float StartDelay = 10.f;
-	static const float SpawnInterval = 0.25f;
-	static const float PeaceTime = 8.f;
-	static const float Damage = 10.f;
-	static const float FireInterval = 0.6f;
-	static const float SightRange = 7000.f;
-	static const float HearRange = 1500.f;
-	static const float AttackMemory = 4.f;
-	static const int   FullInventory = 5;
-	static const bool  SpawnOnIsland = false;
-	static const bool  ShowShooting = true;
+static const bool  Enabled = true;
+static const int   BotCount = 99;
+static const bool  RandomSpawn = true;     // true = boty od razu w losowych miejscach mapy, false = jada busem i skacza
+static const float GlideSpeed = 3000.f;    // predkosc lotu do skrzynki
+static const float StartDelay = 10.f;
+static const float SpawnInterval = 0.25f;
+static const float PeaceTime = 8.f;
+static const float Damage = 10.f;
+static const float FireInterval = 0.6f;
+static const float SightRange = 7000.f;
+static const float HearRange = 1500.f;
+static const float AttackMemory = 4.f;
+static const int   FullInventory = 5;
+static const bool  SpawnOnIsland = false;
+static const bool  ShowShooting = true;
 
-	struct Ref
+struct Ref
+{
+	UObject* Obj = nullptr;
+	int Index = -1;
+
+	void Set(UObject* InObj)
 	{
-		UObject* Obj = nullptr;
-		int Index = -1;
-
-		void Set(UObject* InObj)
-		{
-			Obj = InObj;
-			Index = InObj ? InObj->InternalIndex : -1;
-		}
-
-		UObject* Get() const
-		{
-			if (!Obj || Index < 0)
-				return nullptr;
-
-			auto Item = GetItemByIndex(Index);
-
-			if (!Item || Item->Object != Obj || Item->IsPendingKill())
-				return nullptr;
-
-			return Obj;
-		}
-	};
-
-	struct Bot
-	{
-		Ref Controller;
-		Ref Target;
-		Ref Chest;
-		std::vector<UObject*> BadChests;
-		float NextThink = 0.f;
-		float NextShot = 0.f;
-		float LastAttacked = -100.f;
-		float LastSeen = -100.f;
-		float LastHealth = -1.f;
-		int Orient = -1;
-		bool bDeployed = false;
-		bool bJumped = false;
-		float LandedAt = -100.f;
-		bool bWasGod = false;
-		bool bHasGlide = false;
-		float JumpAt = -1.f;
-		float LastGlide = 0.f;
-		FVector GlideTarget;
-		UObject* GlideChest = nullptr;
-		FVector Home;
-		bool bMissedFirst = false;
-		bool bMoving = false;
-		bool bEngaging = false;
-		FVector MoveDir;
-		FVector WanderPoint;
-		bool bHasWander = false;
-		FVector LastPos;
-		float NextStuckCheck = 0.f;
-		int Stuck = 0;
-		float SideUntil = 0.f;
-		float SideSign = 1.f;
-		float ChestSince = 0.f;
-	};
-
-	struct Zone
-	{
-		bool bValid = false;
-		FVector Center;
-		float Radius = 0.f;
-	};
-
-	struct Cached
-	{
-		Ref Actor;
-		FVector Location;
-	};
-
-	static std::vector<Bot> AllBots;
-	static std::vector<Cached> Chests;
-	static std::vector<Cached> Walls;
-	static float NextChestScan = 0.f;
-	static float NextWallScan = 0.f;
-	static float PhaseStart = -1.f;
-	static float DeployTime = -1.f;
-	static float NextDiag = 0.f;
-	static bool bWarmup = false;
-	static float NextSpawn = 0.f;
-	static int Spawned = 0;
-
-	static float Dist2D(const FVector& A, const FVector& B)
-	{
-		float X = (float)(A.X - B.X);
-		float Y = (float)(A.Y - B.Y);
-		return std::sqrt(X * X + Y * Y);
+		Obj = InObj;
+		Index = InObj ? InObj->InternalIndex : -1;
 	}
 
-	static FVector Dir2D(const FVector& From, const FVector& To)
+	UObject* Get() const
 	{
-		float X = (float)(To.X - From.X);
-		float Y = (float)(To.Y - From.Y);
-		float Len = std::sqrt(X * X + Y * Y);
+		if (!Obj || Index < 0)
+			return nullptr;
 
-		if (Len < 1.f)
-			return FVector(1, 0, 0);
+		auto Item = GetItemByIndex(Index);
 
-		return FVector(X / Len, Y / Len, 0);
+		if (!Item || Item->Object != Obj || Item->IsPendingKill())
+			return nullptr;
+
+		return Obj;
 	}
+};
 
-	static bool InZone(const Zone& Z, const FVector& P, float Scale = 1.f)
-	{
-		return !Z.bValid || Dist2D(Z.Center, P) <= Z.Radius * Scale;
-	}
+struct Bot
+{
+	Ref Controller;
+	Ref Target;
+	Ref Chest;
+	std::vector<UObject*> BadChests;
+	float NextThink = 0.f;
+	float NextShot = 0.f;
+	float LastAttacked = -100.f;
+	float LastSeen = -100.f;
+	float LastHealth = -1.f;
+	int Orient = -1;
+	bool bDeployed = false;
+	bool bJumped = false;
+	float LandedAt = -100.f;
+	bool bWasGod = false;
+	bool bHasGlide = false;
+	float JumpAt = -1.f;
+	float LastGlide = 0.f;
+	FVector GlideTarget;
+	UObject* GlideChest = nullptr;
+	FVector Home;
+	bool bMissedFirst = false;
+	bool bMoving = false;
+	bool bEngaging = false;
+	FVector MoveDir;
+	FVector WanderPoint;
+	bool bHasWander = false;
+	FVector LastPos;
+	float NextStuckCheck = 0.f;
+	int Stuck = 0;
+	float SideUntil = 0.f;
+	float SideSign = 1.f;
+	float ChestSince = 0.f;
+};
 
-	static Zone GetZone()
-	{
-		Zone Result;
-		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
-		auto Indicator = GameMode->GetSafeZoneIndicator();
+struct Zone
+{
+	bool bValid = false;
+	FVector Center;
+	float Radius = 0.f;
+};
 
-		if (!Indicator)
-			return Result;
+struct Cached
+{
+	Ref Actor;
+	FVector Location;
+};
 
-		static auto RadiusOffset = Indicator->GetOffset("Radius");
-		Result.Center = Indicator->GetActorLocation();
-		Result.Radius = Indicator->Get<float>(RadiusOffset);
-		Result.bValid = Result.Radius > 1.f;
+static std::vector<Bot> AllBots;
+static std::vector<Cached> Chests;
+static std::vector<Cached> Walls;
+static float NextChestScan = 0.f;
+static float NextWallScan = 0.f;
+static float PhaseStart = -1.f;
+static float DeployTime = -1.f;
+static float NextDiag = 0.f;
+static bool bWarmup = false;
+static float NextSpawn = 0.f;
+static int Spawned = 0;
+
+static float Dist2D(const FVector& A, const FVector& B)
+{
+	float X = (float)(A.X - B.X);
+	float Y = (float)(A.Y - B.Y);
+	return std::sqrt(X * X + Y * Y);
+}
+
+static FVector Dir2D(const FVector& From, const FVector& To)
+{
+	float X = (float)(To.X - From.X);
+	float Y = (float)(To.Y - From.Y);
+	float Len = std::sqrt(X * X + Y * Y);
+
+	if (Len < 1.f)
+		return FVector(1, 0, 0);
+
+	return FVector(X / Len, Y / Len, 0);
+}
+
+static bool InZone(const Zone& Z, const FVector& P, float Scale = 1.f)
+{
+	return !Z.bValid || Dist2D(Z.Center, P) <= Z.Radius * Scale;
+}
+
+static Zone GetZone()
+{
+	Zone Result;
+	auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+	auto Indicator = GameMode->GetSafeZoneIndicator();
+
+	if (!Indicator)
 		return Result;
+
+	static auto RadiusOffset = Indicator->GetOffset("Radius");
+	Result.Center = Indicator->GetActorLocation();
+	Result.Radius = Indicator->Get<float>(RadiusOffset);
+	Result.bValid = Result.Radius > 1.f;
+	return Result;
+}
+
+static void AddMovementInput(APawn* Pawn, const FVector& Dir)
+{
+	static auto Fn = FindObject<UFunction>(L"/Script/Engine.Pawn.AddMovementInput");
+	struct { FVector WorldDirection; float ScaleValue; bool bForce; } Params{ Dir, 1.f, true };
+	Pawn->ProcessEvent(Fn, &Params);
+}
+
+static void Face(AController* Controller, APawn* Pawn, const FVector& Dir)
+{
+	FRotator Rot{};
+	Rot.Yaw = std::atan2((float)Dir.Y, (float)Dir.X) * 57.29578f;
+
+	static auto SetRotFn = FindObject<UFunction>(L"/Script/Engine.Actor.K2_SetActorRotation");
+	struct { FRotator NewRotation; bool bTeleportPhysics; bool ReturnValue; } Params{ Rot, false, false };
+	Pawn->ProcessEvent(SetRotFn, &Params);
+
+	static auto ControlRotationOffset = Controller->GetOffset("ControlRotation");
+	Controller->Get<FRotator>(ControlRotationOffset) = Rot;
+}
+
+static void SetAim(AController* Controller, const FVector& Dir)
+{
+	FRotator Rot{};
+	Rot.Yaw = std::atan2((float)Dir.Y, (float)Dir.X) * 57.29578f;
+
+	static auto ControlRotationOffset = Controller->GetOffset("ControlRotation");
+	Controller->Get<FRotator>(ControlRotationOffset) = Rot;
+}
+
+static void SetOrient(APawn* Pawn, bool bToMovement)
+{
+	static auto CharacterMovementOffset = Pawn->GetOffset("CharacterMovement");
+	auto Movement = Pawn->Get<UObject*>(CharacterMovementOffset);
+
+	if (!Movement)
+		return;
+
+	static auto OrientOffset = Movement->GetOffset("bOrientRotationToMovement");
+	static auto OrientMask = GetFieldMask(Movement->GetProperty("bOrientRotationToMovement"));
+	static auto DesiredOffset = Movement->GetOffset("bUseControllerDesiredRotation");
+	static auto DesiredMask = GetFieldMask(Movement->GetProperty("bUseControllerDesiredRotation"));
+	static auto RateOffset = Movement->GetOffset("RotationRate");
+	static auto YawOffset = Pawn->GetOffset("bUseControllerRotationYaw");
+	static auto YawMask = GetFieldMask(Pawn->GetProperty("bUseControllerRotationYaw"));
+
+	Movement->SetBitfieldValue(OrientOffset, OrientMask, bToMovement);
+	Movement->SetBitfieldValue(DesiredOffset, DesiredMask, false);
+	Pawn->SetBitfieldValue(YawOffset, YawMask, false);
+
+	FRotator Rate{};
+	Rate.Yaw = 720.f;
+	Movement->Get<FRotator>(RateOffset) = Rate;
+}
+
+static void Jump(APawn* Pawn)
+{
+	static auto StopFn = FindObject<UFunction>(L"/Script/Engine.Character.StopJumping");
+	static auto JumpFn = FindObject<UFunction>(L"/Script/Engine.Character.Jump");
+	Pawn->ProcessEvent(StopFn);
+	Pawn->ProcessEvent(JumpFn);
+}
+
+static bool CanSee(AController* Controller, APawn* Pawn, AActor* Other)
+{
+	static auto Fn = FindObject<UFunction>(L"/Script/Engine.Controller.LineOfSightTo");
+
+	if (!Fn)
+		return false;
+
+	FVector Eyes = Pawn->GetActorLocation();
+	Eyes.Z += 60;
+
+	struct { AActor* Other; FVector ViewPoint; bool bAlternateChecks; bool ReturnValue; } Params{ Other, Eyes, false, false };
+	Controller->ProcessEvent(Fn, &Params);
+	return Params.ReturnValue;
+}
+
+static bool IsAlive(AFortPawn* Pawn)
+{
+	return Pawn && !Pawn->IsActorBeingDestroyed() && Pawn->GetHealth() > 0.f && !Pawn->IsDBNO();
+}
+
+static AFortInventory* GetInventory(AController* Controller)
+{
+	auto PlayerController = Cast<AFortPlayerController>(Controller);
+	return PlayerController ? PlayerController->GetWorldInventory() : nullptr;
+}
+
+static int CountItems(AController* Controller)
+{
+	auto Inventory = GetInventory(Controller);
+
+	if (!Inventory)
+		return FullInventory;
+
+	int Count = 0;
+	auto& Items = Inventory->GetItemList().GetItemInstances();
+
+	for (int i = 0; i < Items.Num(); ++i)
+	{
+		auto Item = Items.at(i);
+
+		if (!Item)
+			continue;
+
+		auto Definition = Item->GetItemEntry()->GetItemDefinition();
+
+		if (Definition && IsPrimaryQuickbar(Definition))
+			Count++;
 	}
 
-	static void AddMovementInput(APawn* Pawn, const FVector& Dir)
+	return Count;
+}
+
+static UFortItemDefinition* GetPistol()
+{
+	static UFortItemDefinition* Pistol = nullptr;
+	static float NextTry = 0.f;
+
+	float Now = UGameplayStatics::GetTimeSeconds(GetWorld());
+
+	if (Pistol || Now < NextTry)
+		return Pistol;
+
+	NextTry = Now + 10.f;
+
+	static auto RangedClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
+
+	const wchar_t* Paths[] = {
+		L"/Game/Athena/Items/Weapons/WID_Pistol_SemiAuto_Athena_C_Ore_T02.WID_Pistol_SemiAuto_Athena_C_Ore_T02",
+		L"/Game/Athena/Items/Weapons/WID_Pistol_SemiAuto_Athena_UC_Ore_T03.WID_Pistol_SemiAuto_Athena_UC_Ore_T03"
+	};
+
+	for (auto Path : Paths)
 	{
-		static auto Fn = FindObject<UFunction>(L"/Script/Engine.Pawn.AddMovementInput");
-		struct { FVector WorldDirection; float ScaleValue; bool bForce; } Params{ Dir, 1.f, true };
-		Pawn->ProcessEvent(Fn, &Params);
-	}
-
-	static void Face(AController* Controller, APawn* Pawn, const FVector& Dir)
-	{
-		FRotator Rot{};
-		Rot.Yaw = std::atan2((float)Dir.Y, (float)Dir.X) * 57.29578f;
-
-		static auto SetRotFn = FindObject<UFunction>(L"/Script/Engine.Actor.K2_SetActorRotation");
-		struct { FRotator NewRotation; bool bTeleportPhysics; bool ReturnValue; } Params{ Rot, false, false };
-		Pawn->ProcessEvent(SetRotFn, &Params);
-
-		static auto ControlRotationOffset = Controller->GetOffset("ControlRotation");
-		Controller->Get<FRotator>(ControlRotationOffset) = Rot;
-	}
-
-	static void SetAim(AController* Controller, const FVector& Dir)
-	{
-		FRotator Rot{};
-		Rot.Yaw = std::atan2((float)Dir.Y, (float)Dir.X) * 57.29578f;
-
-		static auto ControlRotationOffset = Controller->GetOffset("ControlRotation");
-		Controller->Get<FRotator>(ControlRotationOffset) = Rot;
-	}
-
-	static void SetOrient(APawn* Pawn, bool bToMovement)
-	{
-		static auto CharacterMovementOffset = Pawn->GetOffset("CharacterMovement");
-		auto Movement = Pawn->Get<UObject*>(CharacterMovementOffset);
-
-		if (!Movement)
-			return;
-
-		static auto OrientOffset = Movement->GetOffset("bOrientRotationToMovement");
-		static auto OrientMask = GetFieldMask(Movement->GetProperty("bOrientRotationToMovement"));
-		static auto DesiredOffset = Movement->GetOffset("bUseControllerDesiredRotation");
-		static auto DesiredMask = GetFieldMask(Movement->GetProperty("bUseControllerDesiredRotation"));
-		static auto RateOffset = Movement->GetOffset("RotationRate");
-		static auto YawOffset = Pawn->GetOffset("bUseControllerRotationYaw");
-		static auto YawMask = GetFieldMask(Pawn->GetProperty("bUseControllerRotationYaw"));
-
-		Movement->SetBitfieldValue(OrientOffset, OrientMask, bToMovement);
-		Movement->SetBitfieldValue(DesiredOffset, DesiredMask, false);
-		Pawn->SetBitfieldValue(YawOffset, YawMask, false);
-
-		FRotator Rate{};
-		Rate.Yaw = 720.f;
-		Movement->Get<FRotator>(RateOffset) = Rate;
-	}
-
-	static void Jump(APawn* Pawn)
-	{
-		static auto StopFn = FindObject<UFunction>(L"/Script/Engine.Character.StopJumping");
-		static auto JumpFn = FindObject<UFunction>(L"/Script/Engine.Character.Jump");
-		Pawn->ProcessEvent(StopFn);
-		Pawn->ProcessEvent(JumpFn);
-	}
-
-	static bool CanSee(AController* Controller, APawn* Pawn, AActor* Other)
-	{
-		static auto Fn = FindObject<UFunction>(L"/Script/Engine.Controller.LineOfSightTo");
-
-		if (!Fn)
-			return false;
-
-		FVector Eyes = Pawn->GetActorLocation();
-		Eyes.Z += 60;
-
-		struct { AActor* Other; FVector ViewPoint; bool bAlternateChecks; bool ReturnValue; } Params{ Other, Eyes, false, false };
-		Controller->ProcessEvent(Fn, &Params);
-		return Params.ReturnValue;
-	}
-
-	static bool IsAlive(AFortPawn* Pawn)
-	{
-		return Pawn && !Pawn->IsActorBeingDestroyed() && Pawn->GetHealth() > 0.f && !Pawn->IsDBNO();
-	}
-
-	static AFortInventory* GetInventory(AController* Controller)
-	{
-		auto PlayerController = Cast<AFortPlayerController>(Controller);
-		return PlayerController ? PlayerController->GetWorldInventory() : nullptr;
-	}
-
-	static int CountItems(AController* Controller)
-	{
-		auto Inventory = GetInventory(Controller);
-
-		if (!Inventory)
-			return FullInventory;
-
-		int Count = 0;
-		auto& Items = Inventory->GetItemList().GetItemInstances();
-
-		for (int i = 0; i < Items.Num(); ++i)
-		{
-			auto Item = Items.at(i);
-
-			if (!Item)
-				continue;
-
-			auto Definition = Item->GetItemEntry()->GetItemDefinition();
-
-			if (Definition && IsPrimaryQuickbar(Definition))
-				Count++;
-		}
-
-		return Count;
-	}
-
-	static UFortItemDefinition* GetPistol()
-	{
-		static UFortItemDefinition* Pistol = nullptr;
-		static float NextTry = 0.f;
-
-		float Now = UGameplayStatics::GetTimeSeconds(GetWorld());
-
-		if (Pistol || Now < NextTry)
-			return Pistol;
-
-		NextTry = Now + 10.f;
-
-		static auto RangedClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
-
-		const wchar_t* Paths[] = {
-			L"/Game/Athena/Items/Weapons/WID_Pistol_SemiAuto_Athena_C_Ore_T02.WID_Pistol_SemiAuto_Athena_C_Ore_T02",
-			L"/Game/Athena/Items/Weapons/WID_Pistol_SemiAuto_Athena_UC_Ore_T03.WID_Pistol_SemiAuto_Athena_UC_Ore_T03"
-		};
-
-		for (auto Path : Paths)
-		{
-			Pistol = LoadObject<UFortItemDefinition>(Path, RangedClass);
-
-			if (Pistol)
-				break;
-		}
-
-		if (!Pistol)
-		{
-			auto All = GetAllObjectsOfClass<UObject>(RangedClass);
-
-			for (auto Item : All)
-			{
-				auto Name = Item->GetName();
-
-				if (Name.find("WID_Pistol") == 0 && Name.find("Athena") != std::string::npos)
-				{
-					Pistol = (UFortItemDefinition*)Item;
-					break;
-				}
-			}
-
-			for (auto Item : All)
-			{
-				if (!Pistol && Item->GetName().find("WID_Assault") == 0)
-					Pistol = (UFortItemDefinition*)Item;
-			}
-		}
+		Pistol = LoadObject<UFortItemDefinition>(Path, RangedClass);
 
 		if (Pistol)
-		{
-			LOG_INFO(LogDev, "[BotAI] bron botow: {}", Pistol->GetName());
-		}
-		else
-		{
-			LOG_INFO(LogDev, "[BotAI] nie znaleziono zadnej broni!");
-		}
-
-		return Pistol;
+			break;
 	}
 
-	static void HoldPistol(AController* Controller, AFortPawn* Pawn)
+	if (!Pistol)
 	{
-		auto PlayerController = Cast<AFortPlayerController>(Controller);
-		auto Inventory = GetInventory(Controller);
-		auto Definition = GetPistol();
+		auto All = GetAllObjectsOfClass<UObject>(RangedClass);
 
-		if (!PlayerController || !Inventory || !Definition)
-			return;
-
-		auto Instance = Inventory->FindItemInstance(Definition);
-
-		if (!Instance)
+		for (auto Item : All)
 		{
-			auto Result = Inventory->AddItem(Definition, nullptr, 1);
-			Inventory->Update();
+			auto Name = Item->GetName();
 
-			if (Result.first.size() > 0)
-				Instance = Result.first.at(0);
+			if (Name.find("WID_Pistol") == 0 && Name.find("Athena") != std::string::npos)
+			{
+				Pistol = (UFortItemDefinition*)Item;
+				break;
+			}
 		}
 
-		if (!Instance)
-			return;
-
-		auto Guid = Instance->GetItemEntry()->GetItemGuid();
-		auto Weapon = Pawn->GetCurrentWeapon();
-
-		if (!Weapon || !(Weapon->GetItemEntryGuid() == Guid))
-			AFortPlayerController::ServerExecuteInventoryItemHook(PlayerController, Guid);
+		for (auto Item : All)
+		{
+			if (!Pistol && Item->GetName().find("WID_Assault") == 0)
+				Pistol = (UFortItemDefinition*)Item;
+		}
 	}
 
-	static void CollectLoot(AController* Controller, const FVector& Where)
+	if (Pistol)
 	{
-		auto Inventory = GetInventory(Controller);
+		LOG_INFO(LogDev, "[BotAI] bron botow: {}", Pistol->GetName());
+	}
+	else
+	{
+		LOG_INFO(LogDev, "[BotAI] nie znaleziono zadnej broni!");
+	}
 
-		if (!Inventory)
-			return;
+	return Pistol;
+}
 
-		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPickup::StaticClass());
-		int Have = CountItems(Controller);
+static void HoldPistol(AController* Controller, AFortPawn* Pawn)
+{
+	auto PlayerController = Cast<AFortPlayerController>(Controller);
+	auto Inventory = GetInventory(Controller);
+	auto Definition = GetPistol();
 
-		for (int i = 0; i < Pickups.Num(); ++i)
-		{
-			auto Pickup = (AFortPickup*)Pickups.at(i);
+	if (!PlayerController || !Inventory || !Definition)
+		return;
 
-			if (!Pickup || Pickup->IsActorBeingDestroyed() || Dist2D(Pickup->GetActorLocation(), Where) > 400.f)
-				continue;
+	auto Instance = Inventory->FindItemInstance(Definition);
 
-			auto Entry = Pickup->GetPrimaryPickupItemEntry();
-			auto Definition = Entry->GetItemDefinition();
-
-			if (!Definition || !IsPrimaryQuickbar(Definition) || Have >= FullInventory)
-				continue;
-
-			Inventory->AddItem(Definition, nullptr, Entry->GetCount(), Entry->GetLoadedAmmo());
-			Pickup->K2_DestroyActor();
-			Have++;
-		}
-
-		Pickups.Free();
+	if (!Instance)
+	{
+		auto Result = Inventory->AddItem(Definition, nullptr, 1);
 		Inventory->Update();
+
+		if (Result.first.size() > 0)
+			Instance = Result.first.at(0);
 	}
 
-	static void ScanChests(float Now)
+	if (!Instance)
+		return;
+
+	auto Guid = Instance->GetItemEntry()->GetItemGuid();
+	auto Weapon = Pawn->GetCurrentWeapon();
+
+	if (!Weapon || !(Weapon->GetItemEntryGuid() == Guid))
+		AFortPlayerController::ServerExecuteInventoryItemHook(PlayerController, Guid);
+}
+
+static void CollectLoot(AController* Controller, const FVector& Where)
+{
+	auto Inventory = GetInventory(Controller);
+
+	if (!Inventory)
+		return;
+
+	auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPickup::StaticClass());
+	int Have = CountItems(Controller);
+
+	for (int i = 0; i < Pickups.Num(); ++i)
 	{
-		if (Now < NextChestScan)
-			return;
+		auto Pickup = (AFortPickup*)Pickups.at(i);
 
-		NextChestScan = Now + 30.f;
-		Chests.clear();
+		if (!Pickup || Pickup->IsActorBeingDestroyed() || Dist2D(Pickup->GetActorLocation(), Where) > 400.f)
+			continue;
 
-		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingContainer::StaticClass());
+		auto Entry = Pickup->GetPrimaryPickupItemEntry();
+		auto Definition = Entry->GetItemDefinition();
 
-		for (int i = 0; i < Actors.Num(); ++i)
-		{
-			auto Actor = (ABuildingContainer*)Actors.at(i);
+		if (!Definition || !IsPrimaryQuickbar(Definition) || Have >= FullInventory)
+			continue;
 
-			if (!Actor || Actor->GetName().find("Chest") == std::string::npos || Actor->IsAlreadySearched())
-				continue;
-
-			Cached Entry;
-			Entry.Actor.Set(Actor);
-			Entry.Location = Actor->GetActorLocation();
-			Chests.push_back(Entry);
-		}
-
-		Actors.Free();
+		Inventory->AddItem(Definition, nullptr, Entry->GetCount(), Entry->GetLoadedAmmo());
+		Pickup->K2_DestroyActor();
+		Have++;
 	}
 
-	static void ScanWalls(float Now)
+	Pickups.Free();
+	Inventory->Update();
+}
+
+static void ScanChests(float Now)
+{
+	if (Now < NextChestScan)
+		return;
+
+	NextChestScan = Now + 30.f;
+	Chests.clear();
+
+	auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingContainer::StaticClass());
+
+	for (int i = 0; i < Actors.Num(); ++i)
 	{
-		if (Now < NextWallScan)
-			return;
+		auto Actor = (ABuildingContainer*)Actors.at(i);
 
-		NextWallScan = Now + 45.f;
-		Walls.clear();
+		if (!Actor || Actor->GetName().find("Chest") == std::string::npos || Actor->IsAlreadySearched())
+			continue;
 
-		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingSMActor::StaticClass());
-
-		for (int i = 0; i < Actors.Num(); ++i)
-		{
-			auto Actor = (AActor*)Actors.at(i);
-
-			if (!Actor || Actor->IsA(ABuildingContainer::StaticClass()))
-				continue;
-
-			Cached Entry;
-			Entry.Actor.Set(Actor);
-			Entry.Location = Actor->GetActorLocation();
-			Walls.push_back(Entry);
-		}
-
-		Actors.Free();
+		Cached Entry;
+		Entry.Actor.Set(Actor);
+		Entry.Location = Actor->GetActorLocation();
+		Chests.push_back(Entry);
 	}
 
-	static void BreakObstacle(const FVector& Pos, const FVector& Dir, float Now)
+	Actors.Free();
+}
+
+static void ScanWalls(float Now)
+{
+	if (Now < NextWallScan)
+		return;
+
+	NextWallScan = Now + 45.f;
+	Walls.clear();
+
+	auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingSMActor::StaticClass());
+
+	for (int i = 0; i < Actors.Num(); ++i)
 	{
-		ScanWalls(Now);
+		auto Actor = (AActor*)Actors.at(i);
 
-		float Feet = (float)Pos.Z - 90.f;
+		if (!Actor || Actor->IsA(ABuildingContainer::StaticClass()))
+			continue;
 
-		for (auto& Wall : Walls)
-		{
-			float Distance = Dist2D(Pos, Wall.Location);
-
-			if (Distance > 300.f || std::fabs((float)Wall.Location.Z - Feet) > 150.f)
-				continue;
-
-			FVector To = Dir2D(Pos, Wall.Location);
-
-			if ((float)(To.X * Dir.X + To.Y * Dir.Y) < 0.5f)
-				continue;
-
-			auto Actor = (ABuildingSMActor*)Wall.Actor.Get();
-
-			if (!Actor || Actor->IsDestroyed())
-				continue;
-
-			auto Name = Actor->GetName();
-
-			if (Name.find("Floor") != std::string::npos || Name.find("Stair") != std::string::npos || Name.find("Roof") != std::string::npos)
-				continue;
-
-			Actor->SilentDie();
-			return;
-		}
+		Cached Entry;
+		Entry.Actor.Set(Actor);
+		Entry.Location = Actor->GetActorLocation();
+		Walls.push_back(Entry);
 	}
 
-	static ABuildingContainer* PickChest(Bot& B, const FVector& Pos, const Zone& Z)
+	Actors.Free();
+}
+
+static void BreakObstacle(const FVector& Pos, const FVector& Dir, float Now)
+{
+	ScanWalls(Now);
+
+	float Feet = (float)Pos.Z - 90.f;
+
+	for (auto& Wall : Walls)
 	{
-		ABuildingContainer* Best = nullptr;
-		float BestDistance = 30000.f;
+		float Distance = Dist2D(Pos, Wall.Location);
 
-		for (auto& Chest : Chests)
+		if (Distance > 300.f || std::fabs((float)Wall.Location.Z - Feet) > 150.f)
+			continue;
+
+		FVector To = Dir2D(Pos, Wall.Location);
+
+		if ((float)(To.X * Dir.X + To.Y * Dir.Y) < 0.5f)
+			continue;
+
+		auto Actor = (ABuildingSMActor*)Wall.Actor.Get();
+
+		if (!Actor || Actor->IsDestroyed())
+			continue;
+
+		auto Name = Actor->GetName();
+
+		if (Name.find("Floor") != std::string::npos || Name.find("Stair") != std::string::npos || Name.find("Roof") != std::string::npos)
+			continue;
+
+		Actor->SilentDie();
+		return;
+	}
+}
+
+static ABuildingContainer* PickChest(Bot& B, const FVector& Pos, const Zone& Z)
+{
+	ABuildingContainer* Best = nullptr;
+	float BestDistance = 30000.f;
+
+	for (auto& Chest : Chests)
+	{
+		float Distance = Dist2D(Pos, Chest.Location);
+
+		if (Distance >= BestDistance || !InZone(Z, Chest.Location, 0.95f) || std::fabs((float)(Chest.Location.Z - Pos.Z)) > 1500.f)
+			continue;
+
+		auto Actor = (ABuildingContainer*)Chest.Actor.Get();
+
+		if (!Actor || Actor->IsAlreadySearched())
+			continue;
+
+		bool bBad = false;
+
+		for (auto Bad : B.BadChests)
 		{
-			float Distance = Dist2D(Pos, Chest.Location);
-
-			if (Distance >= BestDistance || !InZone(Z, Chest.Location, 0.95f) || std::fabs((float)(Chest.Location.Z - Pos.Z)) > 1500.f)
-				continue;
-
-			auto Actor = (ABuildingContainer*)Chest.Actor.Get();
-
-			if (!Actor || Actor->IsAlreadySearched())
-				continue;
-
-			bool bBad = false;
-
-			for (auto Bad : B.BadChests)
-			{
-				if (Bad == Actor)
-					bBad = true;
-			}
-
-			if (bBad)
-				continue;
-
-			Best = Actor;
-			BestDistance = Distance;
+			if (Bad == Actor)
+				bBad = true;
 		}
 
-		return Best;
+		if (bBad)
+			continue;
+
+		Best = Actor;
+		BestDistance = Distance;
 	}
 
-	static AFortPawn* FindTarget(AController* Controller, APawn* Pawn, bool bAllAround)
+	return Best;
+}
+
+static AFortPawn* FindTarget(AController* Controller, APawn* Pawn, bool bAllAround)
+{
+	auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+	auto& Players = GameMode->GetAlivePlayers();
+	FVector Pos = Pawn->GetActorLocation();
+	FVector Forward = Pawn->GetActorForwardVector();
+
+	std::vector<std::pair<float, AFortPawn*>> Candidates;
+
+	std::vector<AController*> Others;
+
+	for (int i = 0; i < Players.Num(); ++i)
 	{
-		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
-		auto& Players = GameMode->GetAlivePlayers();
-		FVector Pos = Pawn->GetActorLocation();
-		FVector Forward = Pawn->GetActorForwardVector();
-
-		std::vector<std::pair<float, AFortPawn*>> Candidates;
-
-		std::vector<AController*> Others;
-
-		for (int i = 0; i < Players.Num(); ++i)
-		{
-			auto Player = (AController*)Players.at(i);
-			bool bIsOurBot = false;
-
-			for (auto& Bot_ : AllBots)
-			{
-				if (Bot_.Controller.Obj == Player)
-					bIsOurBot = true;
-			}
-
-			if (!bIsOurBot)
-				Others.push_back(Player);
-		}
+		auto Player = (AController*)Players.at(i);
+		bool bIsOurBot = false;
 
 		for (auto& Bot_ : AllBots)
-			Others.push_back((AController*)Bot_.Controller.Get());
-
-		for (auto Other : Others)
 		{
-			if (!Other || Other == Controller)
-				continue;
-
-			auto OtherPawn = (AFortPawn*)Other->GetPawn();
-
-			if (!OtherPawn || OtherPawn == Pawn)
-				continue;
-
-			FVector OtherPos = OtherPawn->GetActorLocation();
-			float Distance = Dist2D(Pos, OtherPos);
-
-			if (Distance > SightRange)
-				continue;
-
-			FVector To = Dir2D(Pos, OtherPos);
-			bool bInFront = (float)(To.X * Forward.X + To.Y * Forward.Y) > 0.35f;
-
-			if (!bAllAround && !bInFront && Distance > HearRange)
-				continue;
-
-			Candidates.push_back({ Distance, OtherPawn });
+			if (Bot_.Controller.Obj == Player)
+				bIsOurBot = true;
 		}
 
-		for (int Checks = 0; Checks < 5 && Candidates.size() > 0; ++Checks)
-		{
-			size_t Best = 0;
-
-			for (size_t i = 1; i < Candidates.size(); ++i)
-			{
-				if (Candidates[i].first < Candidates[Best].first)
-					Best = i;
-			}
-
-			auto Candidate = Candidates[Best].second;
-			Candidates.erase(Candidates.begin() + Best);
-
-			if (IsAlive(Candidate) && CanSee(Controller, Pawn, Candidate))
-				return Candidate;
-		}
-
-		return nullptr;
+		if (!bIsOurBot)
+			Others.push_back(Player);
 	}
 
-	static void PlayShot(AFortPawn* Pawn)
+	for (auto& Bot_ : AllBots)
+		Others.push_back((AController*)Bot_.Controller.Get());
+
+	for (auto Other : Others)
 	{
-		if (!ShowShooting)
-			return;
+		if (!Other || Other == Controller)
+			continue;
 
-		auto Weapon = Pawn->GetCurrentWeapon();
+		auto OtherPawn = (AFortPawn*)Other->GetPawn();
 
-		if (!Weapon)
-			return;
+		if (!OtherPawn || OtherPawn == Pawn)
+			continue;
 
-		Weapon->GetAmmoCount() = 30;
+		FVector OtherPos = OtherPawn->GetActorLocation();
+		float Distance = Dist2D(Pos, OtherPos);
 
-		static auto StartFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPawn.PawnStartFire");
-		static auto StopFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPawn.PawnStopFire");
+		if (Distance > SightRange)
+			continue;
 
-		if (!StartFn || !StopFn)
-			return;
+		FVector To = Dir2D(Pos, OtherPos);
+		bool bInFront = (float)(To.X * Forward.X + To.Y * Forward.Y) > 0.35f;
 
-		uint8 FireMode = 0;
-		Pawn->ProcessEvent(StartFn, &FireMode);
-		Pawn->ProcessEvent(StopFn, &FireMode);
+		if (!bAllAround && !bInFront && Distance > HearRange)
+			continue;
+
+		Candidates.push_back({ Distance, OtherPawn });
 	}
 
-	static void Hurt(AFortPawn* Victim, AController* Killer, AFortPawn* KillerPawn)
+	for (int Checks = 0; Checks < 5 && Candidates.size() > 0; ++Checks)
 	{
-		float Shield = Victim->GetShield();
-		float Health = Victim->GetHealth();
-		float Left = Damage;
+		size_t Best = 0;
 
-		if (Shield > 0.f)
+		for (size_t i = 1; i < Candidates.size(); ++i)
 		{
-			float Taken = Shield < Left ? Shield : Left;
-			Victim->SetShield(Shield - Taken);
-			Left -= Taken;
+			if (Candidates[i].first < Candidates[Best].first)
+				Best = i;
 		}
 
-		if (Left <= 0.f)
-			return;
+		auto Candidate = Candidates[Best].second;
+		Candidates.erase(Candidates.begin() + Best);
 
-		if (Health - Left > 0.f || bWarmup)
-		{
-			Victim->SetHealth(Health - Left > 1.f ? Health - Left : 1.f);
-			return;
-		}
-
-		static auto ForceKillFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPawn.ForceKill");
-
-		struct { FGameplayTag DeathReason; AController* KillerController; AActor* KillerActor; } Params{ FGameplayTag(), Killer, KillerPawn };
-		Victim->ProcessEvent(ForceKillFn, &Params);
+		if (IsAlive(Candidate) && CanSee(Controller, Pawn, Candidate))
+			return Candidate;
 	}
 
-	static void Shoot(Bot& B, AController* Controller, AFortPawn* Pawn, AFortPawn* Target, float Now)
+	return nullptr;
+}
+
+static void PlayShot(AFortPawn* Pawn)
+{
+	if (!ShowShooting)
+		return;
+
+	auto Weapon = Pawn->GetCurrentWeapon();
+
+	if (!Weapon)
+		return;
+
+	Weapon->GetAmmoCount() = 30;
+
+	static auto StartFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPawn.PawnStartFire");
+	static auto StopFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPawn.PawnStopFire");
+
+	if (!StartFn || !StopFn)
+		return;
+
+	uint8 FireMode = 0;
+	Pawn->ProcessEvent(StartFn, &FireMode);
+	Pawn->ProcessEvent(StopFn, &FireMode);
+}
+
+static void Hurt(AFortPawn* Victim, AController* Killer, AFortPawn* KillerPawn)
+{
+	float Shield = Victim->GetShield();
+	float Health = Victim->GetHealth();
+	float Left = Damage;
+
+	if (Shield > 0.f)
 	{
-		if (Now < B.NextShot)
-			return;
+		float Taken = Shield < Left ? Shield : Left;
+		Victim->SetShield(Shield - Taken);
+		Left -= Taken;
+	}
 
-		B.NextShot = Now + FireInterval + (rand() % 20) * 0.01f;
-		PlayShot(Pawn);
+	if (Left <= 0.f)
+		return;
 
-		if (!B.bMissedFirst)
-			B.bMissedFirst = true;
-		else
-			Hurt(Target, Controller, Pawn);
+	if (Health - Left > 0.f || bWarmup)
+	{
+		Victim->SetHealth(Health - Left > 1.f ? Health - Left : 1.f);
+		return;
+	}
 
-		for (auto& Other : AllBots)
+	static auto ForceKillFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPawn.ForceKill");
+
+	struct { FGameplayTag DeathReason; AController* KillerController; AActor* KillerActor; } Params{ FGameplayTag(), Killer, KillerPawn };
+	Victim->ProcessEvent(ForceKillFn, &Params);
+}
+
+static void Shoot(Bot& B, AController* Controller, AFortPawn* Pawn, AFortPawn* Target, float Now)
+{
+	if (Now < B.NextShot)
+		return;
+
+	B.NextShot = Now + FireInterval + (rand() % 20) * 0.01f;
+	PlayShot(Pawn);
+
+	if (!B.bMissedFirst)
+		B.bMissedFirst = true;
+	else
+		Hurt(Target, Controller, Pawn);
+
+	for (auto& Other : AllBots)
+	{
+		auto OtherController = (AController*)Other.Controller.Get();
+
+		if (OtherController && OtherController->GetPawn() == Target)
 		{
-			auto OtherController = (AController*)Other.Controller.Get();
+			Other.LastAttacked = Now;
 
-			if (OtherController && OtherController->GetPawn() == Target)
-			{
-				Other.LastAttacked = Now;
+			if (!Other.Target.Get())
+				Other.Target.Set(Pawn);
+		}
+	}
+}
 
-				if (!Other.Target.Get())
-					Other.Target.Set(Pawn);
-			}
+static void Think(Bot& B, AController* Controller, AFortPawn* Pawn, const Zone& Z, float Now)
+{
+	FVector Pos = Pawn->GetActorLocation();
+	bool bOutside = !InZone(Z, Pos, 0.97f);
+
+	float Health = Pawn->GetHealth() + Pawn->GetShield();
+
+	if (B.LastHealth >= 0.f && Health < B.LastHealth - 0.5f)
+	{
+		auto Attacker = FindTarget(Controller, Pawn, true);
+
+		if (Attacker)
+		{
+			B.LastAttacked = Now;
+
+			if (!B.Target.Get())
+				B.Target.Set(Attacker);
+		}
+		else if (!bOutside)
+		{
+			B.LastAttacked = Now;
 		}
 	}
 
-	static void Think(Bot& B, AController* Controller, AFortPawn* Pawn, const Zone& Z, float Now)
+	B.LastHealth = Health;
+
+	bool bAttacked = Now - B.LastAttacked < AttackMemory;
+	bool bPeace = !bAttacked && (bWarmup || DeployTime < 0.f || Now - DeployTime < PeaceTime);
+
+	auto Target = (AFortPawn*)B.Target.Get();
+
+	if (Target && (!IsAlive(Target) || Dist2D(Pos, Target->GetActorLocation()) > SightRange || !CanSee(Controller, Pawn, Target)))
+		Target = nullptr;
+
+	if (!Target && !bPeace)
 	{
-		FVector Pos = Pawn->GetActorLocation();
-		bool bOutside = !InZone(Z, Pos, 0.97f);
+		Target = FindTarget(Controller, Pawn, bAttacked);
 
-		float Health = Pawn->GetHealth() + Pawn->GetShield();
+		if (Target && (Target != B.Target.Obj || Now - B.LastSeen > 3.f))
+			B.bMissedFirst = false;
+	}
 
-		if (B.LastHealth >= 0.f && Health < B.LastHealth - 0.5f)
+	if (Target)
+	{
+		B.Target.Set(Target);
+		B.LastSeen = Now;
+	}
+	else if (Now - B.LastSeen > 3.f)
+	{
+		B.Target.Set(nullptr);
+	}
+
+	B.bEngaging = Target && (bAttacked || !bOutside);
+
+	if (B.bEngaging)
+	{
+		B.bMoving = false;
+		return;
+	}
+
+	if (bAttacked)
+	{
+		auto LastTarget = (AActor*)B.Target.Get();
+
+		if (LastTarget)
+			Face(Controller, Pawn, Dir2D(Pos, LastTarget->GetActorLocation()));
+
+		B.bMoving = false;
+		return;
+	}
+
+	FVector Goal;
+
+	if (bOutside)
+	{
+		Goal = Z.Center;
+	}
+	else
+	{
+		auto Chest = (ABuildingContainer*)B.Chest.Get();
+
+		if (bWarmup || CountItems(Controller) >= FullInventory)
 		{
-			auto Attacker = FindTarget(Controller, Pawn, true);
+			Chest = nullptr;
+			B.Chest.Set(nullptr);
+		}
+		else if (!Chest || Chest->IsAlreadySearched() || !InZone(Z, Chest->GetActorLocation(), 0.95f))
+		{
+			Chest = PickChest(B, Pos, Z);
+			B.Chest.Set(Chest);
+			B.ChestSince = Now;
+		}
 
-			if (Attacker)
+		if (Chest)
+		{
+			Goal = Chest->GetActorLocation();
+
+			if (Dist2D(Pos, Goal) < 220.f && std::fabs((float)(Goal.Z - Pos.Z)) < 300.f)
 			{
-				B.LastAttacked = Now;
-
-				if (!B.Target.Get())
-					B.Target.Set(Attacker);
+				Chest->SpawnLoot(Pawn);
+				Chest->SetAlreadySearched(true);
+				Chest->BounceContainer();
+				Chest->ForceNetUpdate();
+				CollectLoot(Controller, Goal);
+				B.Chest.Set(nullptr);
+				B.bMoving = false;
+				return;
 			}
-			else if (!bOutside)
+
+			if (Now - B.ChestSince > 40.f)
 			{
-				B.LastAttacked = Now;
-			}
-		}
-
-		B.LastHealth = Health;
-
-		bool bAttacked = Now - B.LastAttacked < AttackMemory;
-		bool bPeace = !bAttacked && (bWarmup || DeployTime < 0.f || Now - DeployTime < PeaceTime);
-
-		auto Target = (AFortPawn*)B.Target.Get();
-
-		if (Target && (!IsAlive(Target) || Dist2D(Pos, Target->GetActorLocation()) > SightRange || !CanSee(Controller, Pawn, Target)))
-			Target = nullptr;
-
-		if (!Target && !bPeace)
-		{
-			Target = FindTarget(Controller, Pawn, bAttacked);
-
-			if (Target && (Target != B.Target.Obj || Now - B.LastSeen > 3.f))
-				B.bMissedFirst = false;
-		}
-
-		if (Target)
-		{
-			B.Target.Set(Target);
-			B.LastSeen = Now;
-		}
-		else if (Now - B.LastSeen > 3.f)
-		{
-			B.Target.Set(nullptr);
-		}
-
-		B.bEngaging = Target && (bAttacked || !bOutside);
-
-		if (B.bEngaging)
-		{
-			B.bMoving = false;
-			return;
-		}
-
-		if (bAttacked)
-		{
-			auto LastTarget = (AActor*)B.Target.Get();
-
-			if (LastTarget)
-				Face(Controller, Pawn, Dir2D(Pos, LastTarget->GetActorLocation()));
-
-			B.bMoving = false;
-			return;
-		}
-
-		FVector Goal;
-
-		if (bOutside)
-		{
-			Goal = Z.Center;
-		}
-		else
-		{
-			auto Chest = (ABuildingContainer*)B.Chest.Get();
-
-			if (bWarmup || CountItems(Controller) >= FullInventory)
-			{
-				Chest = nullptr;
+				B.BadChests.push_back(Chest);
 				B.Chest.Set(nullptr);
 			}
-			else if (!Chest || Chest->IsAlreadySearched() || !InZone(Z, Chest->GetActorLocation(), 0.95f))
-			{
-				Chest = PickChest(B, Pos, Z);
-				B.Chest.Set(Chest);
-				B.ChestSince = Now;
-			}
-
-			if (Chest)
-			{
-				Goal = Chest->GetActorLocation();
-
-				if (Dist2D(Pos, Goal) < 220.f && std::fabs((float)(Goal.Z - Pos.Z)) < 300.f)
-				{
-					Chest->SpawnLoot(Pawn);
-					Chest->SetAlreadySearched(true);
-					Chest->BounceContainer();
-					Chest->ForceNetUpdate();
-					CollectLoot(Controller, Goal);
-					B.Chest.Set(nullptr);
-					B.bMoving = false;
-					return;
-				}
-
-				if (Now - B.ChestSince > 40.f)
-				{
-					B.BadChests.push_back(Chest);
-					B.Chest.Set(nullptr);
-				}
-			}
-			else if (bWarmup)
-			{
-				if (!B.bHasWander || Dist2D(Pos, B.WanderPoint) < 200.f)
-				{
-					B.WanderPoint = B.Home;
-					B.WanderPoint.X += (rand() % 3001) - 1500;
-					B.WanderPoint.Y += (rand() % 3001) - 1500;
-					B.bHasWander = true;
-				}
-
-				Goal = B.WanderPoint;
-			}
-			else
-			{
-				if (!B.bHasWander || Dist2D(Pos, B.WanderPoint) < 300.f || !InZone(Z, B.WanderPoint))
-				{
-					FVector Base = Z.bValid ? Z.Center : Pos;
-					float Spread = Z.bValid && Z.Radius < 8000.f ? Z.Radius * 0.6f : 8000.f;
-					B.WanderPoint = Base;
-					B.WanderPoint.X += ((rand() % 2001) - 1000) * 0.001f * Spread;
-					B.WanderPoint.Y += ((rand() % 2001) - 1000) * 0.001f * Spread;
-					B.bHasWander = true;
-				}
-
-				Goal = B.WanderPoint;
-			}
 		}
-
-		B.bMoving = true;
-		B.MoveDir = Dir2D(Pos, Goal);
-
-		if (Now >= B.NextStuckCheck)
+		else if (bWarmup)
 		{
-			B.NextStuckCheck = Now + 1.f;
-
-			if (Dist2D(Pos, B.LastPos) < 80.f)
-				B.Stuck++;
-			else
-				B.Stuck = 0;
-
-			B.LastPos = Pos;
-
-			if (B.Stuck >= 1)
-				Jump(Pawn);
-
-			if (B.Stuck >= 2 && !bWarmup)
-				BreakObstacle(Pos, B.MoveDir, Now);
-
-			if (B.Stuck >= 4)
+			if (!B.bHasWander || Dist2D(Pos, B.WanderPoint) < 200.f)
 			{
-				B.SideUntil = Now + 1.5f;
-				B.SideSign = (rand() % 2) ? 1.f : -1.f;
-				B.bHasWander = false;
+				B.WanderPoint = B.Home;
+				B.WanderPoint.X += (rand() % 3001) - 1500;
+				B.WanderPoint.Y += (rand() % 3001) - 1500;
+				B.bHasWander = true;
 			}
 
-			if (B.Stuck >= 10 && B.Chest.Get())
+			Goal = B.WanderPoint;
+		}
+		else
+		{
+			if (!B.bHasWander || Dist2D(Pos, B.WanderPoint) < 300.f || !InZone(Z, B.WanderPoint))
 			{
-				B.BadChests.push_back(B.Chest.Get());
-				B.Chest.Set(nullptr);
-				B.Stuck = 0;
+				FVector Base = Z.bValid ? Z.Center : Pos;
+				float Spread = Z.bValid && Z.Radius < 8000.f ? Z.Radius * 0.6f : 8000.f;
+				B.WanderPoint = Base;
+				B.WanderPoint.X += ((rand() % 2001) - 1000) * 0.001f * Spread;
+				B.WanderPoint.Y += ((rand() % 2001) - 1000) * 0.001f * Spread;
+				B.bHasWander = true;
 			}
+
+			Goal = B.WanderPoint;
+		}
+	}
+
+	B.bMoving = true;
+	B.MoveDir = Dir2D(Pos, Goal);
+
+	if (Now >= B.NextStuckCheck)
+	{
+		B.NextStuckCheck = Now + 1.f;
+
+		if (Dist2D(Pos, B.LastPos) < 80.f)
+			B.Stuck++;
+		else
+			B.Stuck = 0;
+
+		B.LastPos = Pos;
+
+		if (B.Stuck >= 1)
+			Jump(Pawn);
+
+		if (B.Stuck >= 2 && !bWarmup)
+			BreakObstacle(Pos, B.MoveDir, Now);
+
+		if (B.Stuck >= 4)
+		{
+			B.SideUntil = Now + 1.5f;
+			B.SideSign = (rand() % 2) ? 1.f : -1.f;
+			B.bHasWander = false;
 		}
 
-		if (Now < B.SideUntil)
-			B.MoveDir = FVector(-B.MoveDir.Y * B.SideSign, B.MoveDir.X * B.SideSign, 0);
+		if (B.Stuck >= 10 && B.Chest.Get())
+		{
+			B.BadChests.push_back(B.Chest.Get());
+			B.Chest.Set(nullptr);
+			B.Stuck = 0;
+		}
 	}
+
+	if (Now < B.SideUntil)
+		B.MoveDir = FVector(-B.MoveDir.Y * B.SideSign, B.MoveDir.X * B.SideSign, 0);
+}
 
 #include "botlot.h"
 
-	static void OnServerTick()
+static void OnServerTick()
+{
+	KlomboAI::OnServerTick();
+
+	if (!Enabled)
+		return;
+
+	auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+	auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+
+	if (!GameState || !GameMode)
+		return;
+
+	auto Phase = GameState->GetGamePhase();
+
+	if (Phase != EAthenaGamePhase::Warmup && Phase != EAthenaGamePhase::Aircraft && Phase != EAthenaGamePhase::SafeZones)
+		return;
+
+	if (Phase == EAthenaGamePhase::Warmup && !SpawnOnIsland && AllBots.size() == 0)
+		return;
+
+	bWarmup = Phase == EAthenaGamePhase::Warmup;
+	float Now = UGameplayStatics::GetTimeSeconds(GetWorld());
+
+	if (PhaseStart < 0.f)
 	{
-		KlomboAI::OnServerTick();
-
-		if (!Enabled)
+		if (!PlayerBot::IsReadyToSpawnBot() || GameMode->GetAlivePlayers().Num() == 0)
 			return;
 
-		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
-		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		PhaseStart = Now;
+	}
 
-		if (!GameState || !GameMode)
-			return;
+	if (Now - PhaseStart < StartDelay)
+		return;
 
-		auto Phase = GameState->GetGamePhase();
+	Zone Z = bWarmup ? Zone() : GetZone();
 
-		if (Phase != EAthenaGamePhase::Warmup && Phase != EAthenaGamePhase::Aircraft && Phase != EAthenaGamePhase::SafeZones)
-			return;
+	if (!bWarmup)
+		ScanChests(Now);
 
-		if (Phase == EAthenaGamePhase::Warmup && !SpawnOnIsland && AllBots.size() == 0)
-			return;
+	if (Phase == EAthenaGamePhase::SafeZones)
+	{
+		if (DeployTime < 0.f)
+			DeployTime = Now;
+	}
 
-		bWarmup = Phase == EAthenaGamePhase::Warmup;
-		float Now = UGameplayStatics::GetTimeSeconds(GetWorld());
+	if (Spawned < BotCount && Now >= NextSpawn)
+	{
+		NextSpawn = Now + SpawnInterval;
 
-		if (PhaseStart < 0.f)
+		if (bWarmup)
 		{
-			if (!PlayerBot::IsReadyToSpawnBot() || GameMode->GetAlivePlayers().Num() == 0)
-				return;
+			static std::vector<FVector> Starts;
 
-			PhaseStart = Now;
-		}
+			if (Starts.size() == 0)
+				Starts = GetStartLocations();
 
-		if (Now - PhaseStart < StartDelay)
-			return;
-
-		Zone Z = bWarmup ? Zone() : GetZone();
-
-		if (!bWarmup)
-			ScanChests(Now);
-
-		if (Phase == EAthenaGamePhase::SafeZones)
-		{
-			if (DeployTime < 0.f)
-				DeployTime = Now;
-		}
-
-		if (Spawned < BotCount && Now >= NextSpawn)
-		{
-			NextSpawn = Now + SpawnInterval;
-
-			if (bWarmup)
+			if (Starts.size() > 0)
 			{
-				static std::vector<FVector> Starts;
-
-				if (Starts.size() == 0)
-					Starts = GetStartLocations();
-
-				if (Starts.size() > 0)
-				{
-					FVector Location = Starts[rand() % Starts.size()];
-					Location.X += (rand() % 601) - 300;
-					Location.Y += (rand() % 601) - 300;
-					Location.Z += 100;
-					SpawnOne(Location, Now);
-				}
-			}
-			else if (Chests.size() > 0)
-			{
-				FVector Start;
-
-				if (RandomSpawn || !GetBus(Start))
-					Start = PickDropLocation(Z);
-
-				SpawnOne(Start, Now);
+				FVector Location = Starts[rand() % Starts.size()];
+				Location.X += (rand() % 601) - 300;
+				Location.Y += (rand() % 601) - 300;
+				Location.Z += 100;
+				SpawnOne(Location, Now);
 			}
 		}
-
-		if (Now >= NextDiag)
+		else if (Chests.size() > 0)
 		{
-			NextDiag = Now + 10.f;
-			int Alive = 0, Fighting = 0;
+			FVector Start;
 
-			for (auto& B : AllBots)
-			{
-				if (B.Controller.Get())
-					Alive++;
+			if (RandomSpawn || !GetBus(Start))
+				Start = PickDropLocation(Z);
 
-				if (B.bEngaging)
-					Fighting++;
-			}
+			SpawnOne(Start, Now);
+		}
+	}
 
-			LOG_INFO(LogDev, "[BotAI] zyje {}, walczy {}", Alive, Fighting);
+	if (Now >= NextDiag)
+	{
+		NextDiag = Now + 10.f;
+		int Alive = 0, Fighting = 0;
+
+		for (auto& B : AllBots)
+		{
+			if (B.Controller.Get())
+				Alive++;
+
+			if (B.bEngaging)
+				Fighting++;
 		}
 
-		for (size_t i = 0; i < AllBots.size(); ++i)
+		LOG_INFO(LogDev, "[BotAI] zyje {}, walczy {}", Alive, Fighting);
+	}
+
+	for (size_t i = 0; i < AllBots.size(); ++i)
+	{
+		auto& B = AllBots[i];
+		auto Controller = (AController*)B.Controller.Get();
+
+		if (!Controller)
+			continue;
+
+		if (!bWarmup && !B.bDeployed)
 		{
-			auto& B = AllBots[i];
-			auto Controller = (AController*)B.Controller.Get();
+			if (Chests.size() > 0)
+				Ride(B, Controller, Z, Now, Phase == EAthenaGamePhase::SafeZones);
 
-			if (!Controller)
-				continue;
+			continue;
+		}
 
-			if (!bWarmup && !B.bDeployed)
+		auto Pawn = (AFortPawn*)Controller->GetPawn();
+
+		if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f)
+		{
+			if (B.bDeployed)
+				Died(B, Pawn, Now);
+
+			B.bEngaging = false;
+			continue;
+		}
+
+		Protect(B, Pawn, Now);
+
+		if (Now >= B.NextThink)
+		{
+			B.NextThink = Now + 0.3f + (rand() % 10) * 0.01f;
+			HoldPistol(Controller, Pawn);
+			Think(B, Controller, Pawn, Z, Now);
+
+			int Orient = B.bMoving && !B.bEngaging ? 1 : 0;
+
+			if (Orient != B.Orient)
 			{
-				if (Chests.size() > 0)
-					Ride(B, Controller, Z, Now, Phase == EAthenaGamePhase::SafeZones);
-
-				continue;
+				B.Orient = Orient;
+				SetOrient(Pawn, Orient == 1);
 			}
+		}
 
-			auto Pawn = (AFortPawn*)Controller->GetPawn();
+		auto Target = (AFortPawn*)B.Target.Get();
 
-			if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f)
+		if (B.bEngaging && Target && IsAlive(Target) && IsAlive(Pawn))
+		{
+			Face(Controller, Pawn, Dir2D(Pawn->GetActorLocation(), Target->GetActorLocation()));
+
+			if (Now >= B.NextShot)
 			{
-				if (B.bDeployed)
-					Died(B, Pawn, Now);
-
-				B.bEngaging = false;
-				continue;
+				if (CanSee(Controller, Pawn, Target))
+					Shoot(B, Controller, Pawn, Target, Now);
+				else
+					B.bEngaging = false;
 			}
+		}
+		else if (B.bMoving)
+		{
+			SetAim(Controller, B.MoveDir);
+			AddMovementInput(Pawn, B.MoveDir);
+		}
+	}
+}
+}
 
-			Protect(B, Pawn, Now);
-
-			if (Now >= B.NextThink)
-			{
-				B.NextThink = Now + 0.3f + (rand() % 10) * 0.01f;
-				HoldPistol(Controller, Pawn);
-				Think(B, Controller, Pawn, Z, Now);
-
-				int Orient = B.bMoving && !B.bEngaging ? 1 : 0;
-
-				if (Orient != B.Orient)
-				{
-					B.Orient = Orient;
-					SetOrient(Pawn, Orient == 1);
-				}
-			}
-
-			auto Target = (AFortPawn*)B.Target.Get();
-
-			if (B.bEngaging && Target && IsAlive(Target) && IsAlive(Pawn))
-			{
-				Face(Controller, Pawn, Dir2D(Pawn->GetActorLocation(), Target->GetActorLocation()));
-
-				if (Now >= B.NextShot)
-				{
-					if (CanSee(Controller, Pawn, Target))
-						Shoot(B, Controller, Pawn, Target, Now);
-					else
-						B.bEngaging = false;
-				}
-			}
-			
+// KONIEC PLIKU boty.h
